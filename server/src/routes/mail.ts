@@ -1028,6 +1028,9 @@ export const mailRoutes = new Hono<AppEnv>()
   // ---- Live updates for open apps (server-sent events) ----------------------------------
   .get("/events", (c) => {
     const user = c.get("user");
+    // Reverse proxies (nginx, Nginx Proxy Manager) must pass events through at once.
+    c.header("X-Accel-Buffering", "no");
+    c.header("Cache-Control", "no-cache, no-transform");
     return streamSSE(c, async (stream) => {
       watchers++;
       const queue: sync.MailEvent[] = [];
