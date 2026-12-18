@@ -2,17 +2,18 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import {
-  Archive, CheckSquare, Inbox, ListFilter, Mail, MailOpen, Menu as MenuIcon, PenSquare, RefreshCw, RotateCw, Search, Settings, Star, Trash2, X,
+  Archive, CheckSquare, Copy, CornerUpRight, FolderInput, Inbox, Reply, ReplyAll, UserSearch, ListFilter, Mail, MailOpen, Menu as MenuIcon, PenSquare, Pencil, RefreshCw, RotateCw, Search, Send, Settings, Star, Trash2, X,
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { errorMessage, useT, type MessageKey } from "@/lib/i18n";
-import { boxPath, invalidateMail, useAccounts, useMessageList, useOverview, type MessageSummary } from "@/lib/mail";
-import { openCompose, draftFrom } from "@/lib/compose";
+import { boxPath, invalidateMail, setArea, type MessageBody, useAccounts, useArea, useMessageList, useOverview, type MessageSummary } from "@/lib/mail";
+import { openCompose, draftFrom, forwardFrom, replyFrom } from "@/lib/compose";
 import { usePref } from "@/lib/prefs";
-import { useMenu } from "@/components/Menu";
+import { contextMenu, useMenu } from "@/components/Menu";
 import { toast } from "@/components/Toast";
+import { copyText } from "@/components/Menu";
 import { Button, Spinner, cn } from "@/components/ui";
-import { MailboxNav, AreaSwitch, folderName } from "@/components/mail/MailboxNav";
+import { MailboxNav, folderName } from "@/components/mail/MailboxNav";
 import { LoadMore, MessageRow } from "@/components/mail/MessageList";
 import { Reader, useActionWithUndo } from "@/components/mail/Reader";
 import { NewFolderDialog } from "@/components/mail/FolderDialog";
@@ -57,8 +58,25 @@ function Outbox() {
   if (!items.length) return <p className="p-8 text-center text-muted">{t("mail.outboxEmpty")}</p>;
   return (
     <div className="space-y-2 p-3">
-      {items.map((o) => (
-        <div key={o.id} className="rounded-2xl border border-line bg-surface p-3">
+      {items.map((o) => {
+        const edit = async () => {
+          const r = await api<{ mail: Record<string, unknown> }>(`/mail/outbox/${o.id}/undo`, { method: "POST" }).catch(() => null);
+          if (!r) await api(`/mail/outbox/${o.id}`, { method: "DELETE" });
+          void invalidateMail(qc);
+          if (r) openCompose({ ...(r.mail as object), html: String(r.mail.html ?? "") });
+        };
+        return (
+        <div
+          key={o.id}
+          className="rounded-2xl border border-line bg-surface p-3"
+          {...contextMenu(() => [
+            ...(o.state === "failed"
+              ? [{ label: t("mail.retry"), icon: <RotateCw />, onClick: async () => { await api(`/mail/outbox/${o.id}/retry`, { method: "POST" }); void invalidateMail(qc); } }]
+              : [{ label: t("menu.sendNow"), icon: <Send />, onClick: async () => { await api(`/mail/outbox/${o.id}/retry`, { method: "POST" }).catch(() => undefined); void invalidateMail(qc); } }]),
+            { label: t("mail.edit"), icon: <Pencil />, onClick: () => void edit() },
+            { label: t("mail.discard"), icon: <Trash2 />, danger: true, separator: true, onClick: async () => { await api(`/mail/outbox/${o.id}`, { method: "DELETE" }); void invalidateMail(qc); } },
+          ])}
+        >
           <div className="text-[14.5px] font-semibold">{o.subject || t("mail.noSubject")}</div>
           <div className="text-[13px] text-muted">{o.to.map((p) => p.address).join(", ")}</div>
           <div className={cn("mt-1 text-[12.5px]", o.state === "failed" ? "text-danger" : "text-subtle")}>
@@ -70,21 +88,13 @@ function Outbox() {
                 {t("mail.retry")}
               </Button>
             )}
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={async () => {
-                const r = await api<{ mail: Record<string, unknown> }>(`/mail/outbox/${o.id}/undo`, { method: "POST" }).catch(() => null);
-                if (!r) await api(`/mail/outbox/${o.id}`, { method: "DELETE" });
-                void invalidateMail(qc);
-                if (r) openCompose({ ...(r.mail as object), html: String(r.mail.html ?? "") });
-              }}
-            >
+            <Button size="sm" variant="ghost" onClick={() => void edit()}>
               {o.state === "failed" ? t("mail.discard") : t("mail.edit")}
             </Button>
           </div>
         </div>
-      ))}
+        );
+      })}
     </div>
   );
 }
@@ -109,8 +119,29 @@ function EmptyMailboxes() {
   );
 }
 
-function ListPane({ box, activeId, onOpen, onMenu }: { box: string; activeId: number | null; onOpen: (id: number) => void; onMenu?: () => void }) {
+/** The chosen area (Privat/Arbeit) has no mailbox yet: say so, with a way out. */
+function AreaEmpty() {
   const { t } = useT();
+  const area = useArea();
+  return (
+    <div className="flex flex-col items-center gap-3 px-6 py-14 text-center">
+      <Inbox className="size-10 text-subtle opacity-50" />
+      <h2 className="text-[16px] font-bold">{t("area.emptyTitle", { area: t(area === "work" ? "mail.area.work" : "mail.area.private") })}</h2>
+      <p className="max-w-xs text-[13.5px] text-muted">{t("area.emptyText")}</p>
+      <div className="mt-1 flex flex-wrap justify-center gap-2">
+        <Button variant="primary" size="sm" onClick={() => setArea("all")}>
+          {t("area.showAll")}
+        </Button>
+        <Link to="/settings/mailboxes?add=1">
+          <Button size="sm">{t("mailboxes.add")}</Button>
+        </Link>
+      </div>
+    </div>
+  );
+}
+
+function ListPane({ box, activeId, onOpen, onMenu }: { box: string; activeId: number | null; onOpen: (id: number) => void; onMenu?: () => void }) {
+  const { t, locale } = useT();
   const qc = useQueryClient();
   const overview = useOverview();
   const accounts = useAccounts();
@@ -190,14 +221,42 @@ function ListPane({ box, activeId, onOpen, onMenu }: { box: string; activeId: nu
     await act(ids, action, label);
   };
 
-  const rowMenu = (m: MessageSummary, x: number, y: number) =>
+  const answer = async (m: MessageSummary, kind: "reply" | "all" | "forward") => {
+    if (!accounts.data) return;
+    const b = await api<MessageBody>(`/mail/messages/${m.id}`).catch(() => null);
+    if (!b) return;
+    openCompose(kind === "forward" ? forwardFrom(b, accounts.data, t, locale) : replyFrom(b, accounts.data, kind === "all", t, locale));
+  };
+  const rowMenu = (m: MessageSummary, x: number, y: number) => {
+    const moveTargets = (overview.data?.folders ?? []).filter((f) => f.accountId === m.accountId && f.selectable && !["all", "flagged", "important"].includes(f.role) && f.id !== m.folderId);
+    const own = m.role === "sent" || m.role === "drafts";
     menu.open(x, y, [
-      { label: m.unreadCount ? t("mail.markRead") : t("mail.markUnread"), icon: m.unreadCount ? <MailOpen /> : <Mail />, onClick: async () => act(await threadIds([m.id]), m.unreadCount ? "seen" : "unseen", m.unreadCount ? t("mail.done.read") : t("mail.done.unread")) },
+      ...(m.role === "drafts"
+        ? []
+        : [
+            { label: t("mail.reply"), icon: <Reply />, onClick: () => void answer(m, "reply") },
+            { label: t("mail.replyAll"), icon: <ReplyAll />, onClick: () => void answer(m, "all") },
+            { label: t("mail.forward"), icon: <CornerUpRight />, onClick: () => void answer(m, "forward") },
+          ]),
+      { label: m.unreadCount ? t("mail.markRead") : t("mail.markUnread"), icon: m.unreadCount ? <MailOpen /> : <Mail />, separator: m.role !== "drafts", onClick: async () => act(await threadIds([m.id]), m.unreadCount ? "seen" : "unseen", m.unreadCount ? t("mail.done.read") : t("mail.done.unread")) },
       { label: m.flaggedAny ? t("mail.unflag") : t("mail.flag"), icon: <Star />, onClick: async () => act(await threadIds([m.id]), m.flaggedAny ? "unflag" : "flag", m.flaggedAny ? t("mail.done.unflagged") : t("mail.done.flagged")) },
       { label: t("mail.archive"), icon: <Archive />, onClick: async () => act(await threadIds([m.id]), "archive", t("mail.done.archived")) },
+      {
+        label: t("mail.moveTo"),
+        icon: <FolderInput />,
+        disabled: !moveTargets.length,
+        items: moveTargets.map((f) => ({ label: folderName(f, t), onClick: async () => act(await threadIds([m.id]), "move", t("mail.done.moved"), f.id) })),
+      },
       { label: t("mail.delete"), icon: <Trash2 />, danger: true, onClick: async () => act(await threadIds([m.id]), "delete", t("mail.done.deleted")) },
+      ...(own
+        ? []
+        : [
+            { label: t("menu.mailsFrom"), icon: <UserSearch />, separator: true, onClick: () => setQ(m.from) },
+            { label: t("common.copyAddress"), icon: <Copy />, onClick: () => void copyText(m.from, () => toast({ text: t("common.copied") })) },
+          ]),
       { label: t("mail.select"), icon: <CheckSquare />, separator: true, onClick: () => toggle(m.id, false) },
     ]);
+  };
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -305,7 +364,9 @@ function ListPane({ box, activeId, onOpen, onMenu }: { box: string; activeId: nu
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto border-t border-line bg-surface pb-28 md:pb-4">
-        {box === "outbox" ? (
+        {overview.data && overview.data.accounts.length === 0 ? (
+          <AreaEmpty />
+        ) : box === "outbox" ? (
           <Outbox />
         ) : list.isLoading ? (
           <div className="flex justify-center py-16">
@@ -325,6 +386,7 @@ function ListPane({ box, activeId, onOpen, onMenu }: { box: string; activeId: nu
                 key={m.id}
                 m={m}
                 account={accountById.get(m.accountId)}
+                allAccounts={accounts.data}
                 showAccount={multiAccount && !isFolder}
                 active={m.id === activeId}
                 selected={selected.has(m.id)}
@@ -392,7 +454,7 @@ export function MailPage() {
   const { box, id, boxes } = parsePath(pathname);
   const wide = useWide("(min-width: 740px)");
   const xl = useWide("(min-width: 1280px)");
-  const overview = useOverview();
+  const allAccounts = useAccounts();
   const [drawer, setDrawer] = useState(false);
   const [newFolder, setNewFolder] = useState<number | null>(null);
   const act = useActionWithUndo();
@@ -441,6 +503,11 @@ export function MailPage() {
         case "u":
           if (id) void act([id], "unseen", t("mail.done.unread"));
           break;
+        case "r":
+        case "a":
+        case "f":
+          if (id) window.dispatchEvent(new CustomEvent("photon:reply", { detail: e.key === "r" ? "reply" : e.key === "a" ? "all" : "forward" }));
+          break;
         case "s":
           if (id) void act([id], "flag", t("mail.done.flagged"));
           break;
@@ -475,12 +542,10 @@ export function MailPage() {
     return null;
   }
 
-  if (overview.data && overview.data.accounts.length === 0) {
+  // Only without any mailbox at all; an empty area (Privat/Arbeit) keeps the normal layout with its switch.
+  if (allAccounts.data && allAccounts.data.length === 0) {
     return (
       <div className="mail-root">
-        <div className="md:hidden px-4 pt-4">
-          <AreaSwitch />
-        </div>
         <EmptyMailboxes />
       </div>
     );

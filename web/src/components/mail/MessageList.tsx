@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type PointerEvent as RPointerEvent } from "react";
 import { Archive, Clock, CornerUpLeft, CornerUpRight, Mail, MailOpen, Paperclip, Star, Trash2 } from "lucide-react";
 import { useT } from "@/lib/i18n";
-import { displayName, initials, listDate, senderColor, type Account, type MessageSummary } from "@/lib/mail";
+import { accountName, displayName, initials, listDate, senderColor, type Account, type MessageSummary } from "@/lib/mail";
 import { cn } from "@/components/ui";
 
 export function SenderAvatar({ name, address, className }: { name: string; address: string; className?: string }) {
@@ -55,10 +55,11 @@ function useSwipe(onLeft: () => void, onRight: () => void) {
 }
 
 export function MessageRow({
-  m, account, active, selected, selecting, showAccount, onOpen, onToggleSelect, onSwipeLeft, onSwipeRight, onContext,
+  m, account, allAccounts, active, selected, selecting, showAccount, onOpen, onToggleSelect, onSwipeLeft, onSwipeRight, onContext,
 }: {
   m: MessageSummary;
   account?: Account;
+  allAccounts?: Account[];
   active: boolean;
   selected: boolean;
   selecting: boolean;
@@ -140,7 +141,7 @@ export function MessageRow({
           {showAccount && account && (
             <div className="mt-1 flex items-center gap-1.5 text-[11.5px] font-semibold text-subtle">
               <span className="size-2 rounded-full" style={{ background: account.color }} />
-              <span className="truncate">{account.label || account.email}</span>
+              <span className="truncate">{accountName(account, allAccounts)}</span>
             </div>
           )}
         </div>

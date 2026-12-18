@@ -809,6 +809,28 @@ export const mailRoutes = new Hono<AppEnv>()
     return c.json({ ok: true, undo });
   })
 
+  /** Mark everything unread in a list ("box", optionally one area) as read. */
+  .post("/read-all", async (c) => {
+    const user = c.get("user");
+    const b = z.object({ box: z.string().max(60), area: z.string().max(10).optional() }).parse(await c.req.json());
+    if (b.box.startsWith("folder:")) myFolder(user.id, Number(b.box.split(":")[1]));
+    const [cond, params] = boxCondition(b.box);
+    const [ac, ap] = areaCondition(b.area);
+    const ids = all<{ id: number }>(
+      `SELECT m.id FROM messages m JOIN folders f ON f.id = m.folder_id JOIN accounts a ON a.id = m.account_id
+       LEFT JOIN contacts c ON c.user_id = a.user_id AND c.address = m.from_addr
+       WHERE a.user_id = ?${ac} AND m.seen = 0 AND ${cond} LIMIT 5000`,
+      user.id, ...ap, ...params,
+    ).map((r) => r.id);
+    if (!ids.length) return c.json({ ok: true, count: 0, undo: null });
+    try {
+      await sync.setFlag(user.id, ids, "seen", true);
+    } catch (e) {
+      mailError(e);
+    }
+    return c.json({ ok: true, count: ids.length, undo: remember({ userId: user.id, flags: { ids, field: "seen", on: false } }) });
+  })
+
   .post("/undo", async (c) => {
     const user = c.get("user");
     const { token } = z.object({ token: z.string().max(40) }).parse(await c.req.json());

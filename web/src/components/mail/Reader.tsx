@@ -2,17 +2,17 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   Archive, BellOff, Bell, ChevronLeft, ChevronDown, ChevronUp, Code2, CornerUpLeft, CornerUpRight, Download, Eye, FileText, FolderInput, Image as ImageIcon,
-  Mail, MailOpen, MoreHorizontal, Printer, Clock, AlarmClockOff, Reply, ReplyAll, ShieldAlert, ShieldOff, Star, Trash2, Undo2, UserX, MailX,
+  Mail, MailOpen, MoreHorizontal, Printer, Clock, AlarmClockOff, Reply, ReplyAll, ShieldAlert, ShieldOff, Star, Trash2, Undo2, UserX, MailX, Copy, PenSquare, ExternalLink,
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { useT, errorMessage } from "@/lib/i18n";
 import {
-  invalidateMail, undo as undoAction, useAccounts, useMailAction, useMessageBody, useOverview, useThread, displayName,
+  accountName, invalidateMail, undo as undoAction, useAccounts, useMailAction, useMessageBody, useOverview, useThread, displayName,
   type Action, type MessageBody, type MessageSummary,
 } from "@/lib/mail";
 import { draftFrom, forwardFrom, openCompose, replyFrom, textToHtml, signatureHtml } from "@/lib/compose";
 import { formatBytes } from "@/lib/format";
-import { useMenu, type MenuItem } from "@/components/Menu";
+import { contextMenu, copyText, useMenu, type MenuItem } from "@/components/Menu";
 import { toast } from "@/components/Toast";
 import { Button, Spinner, cn } from "@/components/ui";
 import { MailFrame, TextBody } from "./MailFrame";
@@ -56,7 +56,7 @@ export function useActionWithUndo() {
 }
 
 function Attachments({ body }: { body: MessageBody }) {
-  const { locale } = useT();
+  const { t, locale } = useT();
   if (!body.attachments.length) return null;
   const base = `/api/mail/messages/${body.message.id}/parts/`;
   return (
@@ -64,7 +64,24 @@ function Attachments({ body }: { body: MessageBody }) {
       {body.attachments.map((a) => {
         const viewable = /^(image\/(png|jpe?g|gif|webp|heic|avif)|application\/pdf|text\/plain)/.test(a.type);
         return (
-          <div key={a.part} className="flex max-w-full items-center gap-2.5 rounded-2xl border border-line bg-surface-2 py-2 pr-2 pl-3">
+          <div
+            key={a.part}
+            className="flex max-w-full items-center gap-2.5 rounded-2xl border border-line bg-surface-2 py-2 pr-2 pl-3"
+            {...contextMenu(() => [
+              ...(viewable ? [{ label: t("menu.openAttachment"), icon: <ExternalLink />, onClick: () => window.open(`${base}${encodeURIComponent(a.part)}?inline=1`, "_blank", "noopener") }] : []),
+              {
+                label: t("menu.saveAttachment"),
+                icon: <Download />,
+                onClick: () => {
+                  const l = document.createElement("a");
+                  l.href = `${base}${encodeURIComponent(a.part)}`;
+                  l.download = a.name;
+                  l.click();
+                },
+              },
+              { label: t("common.copy"), icon: <Copy />, onClick: () => void copyText(a.name, () => toast({ text: t("common.copied") })) },
+            ])}
+          >
             {a.type.startsWith("image/") ? <ImageIcon className="size-4 text-accent" /> : <FileText className="size-4 text-accent" />}
             <div className="min-w-0">
               <div className="max-w-[220px] truncate text-[13.5px] font-semibold">{a.name}</div>
@@ -85,6 +102,12 @@ function Attachments({ body }: { body: MessageBody }) {
   );
 }
 
+/** Extra entries for a person's right-click menu (contacts hook in here). */
+export let personExtras: (p: { name: string; address: string }) => MenuItem[] = () => [];
+export function setPersonExtras(fn: typeof personExtras) {
+  personExtras = fn;
+}
+
 function MessageCard({ summary, expanded, onToggle, onReply }: { summary: MessageSummary; expanded: boolean; onToggle: () => void; onReply: (b: MessageBody, kind: "reply" | "all" | "forward") => void }) {
   const { t, locale } = useT();
   const qc = useQueryClient();
@@ -97,10 +120,17 @@ function MessageCard({ summary, expanded, onToggle, onReply }: { summary: Messag
   const b = body.data;
   const m = b?.message ?? summary;
   const own = accounts.data?.some((a) => a.email === m.from || a.identities.some((i) => i.email === m.from));
-  // Opening marks as read (the server too).
+  // Opening marks as read (the server too) – once. Marking it unread afterwards must stick.
+  const autoRead = useRef(false);
   useEffect(() => {
-    if (expanded && !summary.seen) void api("/mail/actions", { body: { ids: [summary.id], action: "seen" } }).then(() => invalidateMail(qc)).catch(() => undefined);
+    if (!expanded || summary.seen || autoRead.current) return;
+    autoRead.current = true;
+    void api("/mail/actions", { body: { ids: [summary.id], action: "seen" } }).then(() => invalidateMail(qc)).catch(() => undefined);
   }, [expanded, summary.id, summary.seen, qc]);
+  useEffect(() => {
+    // Expanded while already read (or read elsewhere): nothing left to do automatically.
+    if (expanded && summary.seen) autoRead.current = true;
+  }, [expanded, summary.seen]);
 
   if (!expanded) {
     return (
@@ -113,13 +143,37 @@ function MessageCard({ summary, expanded, onToggle, onReply }: { summary: Messag
     );
   }
   const people = (l: { name: string; address: string }[]) => l.map((p) => displayName(p)).join(", ");
+  const personMenu = (p: { name: string; address: string }): MenuItem[] => [
+    { label: `${t("menu.newMailTo")} ${p.name || p.address}`, icon: <PenSquare />, onClick: () => openCompose({ to: [{ name: p.name, address: p.address }] }) },
+    { label: t("common.copyAddress"), icon: <Copy />, onClick: () => void copyText(p.address, () => toast({ text: t("common.copied") })) },
+    ...personExtras(p),
+  ];
+  const cardMenu = (): MenuItem[] =>
+    b
+      ? [
+          { label: t("mail.reply"), icon: <Reply />, onClick: () => onReply(b, "reply") },
+          { label: t("mail.replyAll"), icon: <ReplyAll />, onClick: () => onReply(b, "all") },
+          { label: t("mail.forward"), icon: <CornerUpRight />, onClick: () => onReply(b, "forward") },
+          {
+            label: m.seen ? t("mail.markUnread") : t("mail.markRead"),
+            icon: m.seen ? <Mail /> : <MailOpen />,
+            separator: true,
+            onClick: async () => {
+              await api("/mail/actions", { body: { ids: [m.id], action: m.seen ? "unseen" : "seen" } }).catch(() => undefined);
+              void invalidateMail(qc);
+            },
+          },
+          { label: t("menu.copySubject"), icon: <Copy />, onClick: () => void copyText(m.subject, () => toast({ text: t("common.copied") })) },
+          { label: t("mail.source"), icon: <Code2 />, onClick: () => window.open(`/api/mail/messages/${m.id}/source`, "_blank") },
+        ]
+      : [];
   return (
-    <article className="rounded-3xl border border-line bg-surface p-4 shadow-card md:p-6">
+    <article className="rounded-3xl border border-line bg-surface p-4 shadow-card md:p-6" {...contextMenu(cardMenu)}>
       <header className="flex items-start gap-3">
         <SenderAvatar name={m.fromName} address={m.from} className="size-10" />
         <div className="min-w-0 flex-1">
           <div className="flex items-baseline gap-2">
-            <button onClick={onToggle} className="min-w-0 truncate text-left text-[15.5px] font-bold">
+            <button onClick={onToggle} {...contextMenu(() => personMenu({ name: m.fromName, address: m.from }))} className="min-w-0 truncate text-left text-[15.5px] font-bold">
               {m.vip && <Star className="mr-1 mb-0.5 inline size-3.5 fill-[#eab308] text-[#eab308]" />}
               {m.fromName || m.from}
             </button>
@@ -309,6 +363,21 @@ export function Reader({ id, onBack, onDone }: { id: number; onBack?: () => void
     openCompose(kind === "forward" ? forwardFrom(b, accounts.data, t, locale) : replyFrom(b, accounts.data, kind === "all", t, locale));
   };
 
+  /** Reply to the newest mail of the conversation that isn't my own. */
+  const replyTarget = list.filter((m) => m.role !== "sent" && m.role !== "drafts").at(-1) ?? last;
+  const answer = async (kind: "reply" | "all" | "forward") => {
+    if (!replyTarget || !accounts.data) return;
+    const b = await api<MessageBody>(`/mail/messages/${replyTarget.id}`).catch(() => null);
+    if (b) reply(b, kind);
+  };
+  const answerRef = useRef(answer);
+  answerRef.current = answer;
+  useEffect(() => {
+    const on = (e: Event) => void answerRef.current((e as CustomEvent<"reply" | "all" | "forward">).detail);
+    window.addEventListener("photon:reply", on);
+    return () => window.removeEventListener("photon:reply", on);
+  }, []);
+
   const done = (fn: () => Promise<void>) => async () => {
     onDone();
     await fn();
@@ -429,19 +498,22 @@ export function Reader({ id, onBack, onDone }: { id: number; onBack?: () => void
   const toolbarBtn = (icon: React.ReactNode, label: string, onClick: (e: React.MouseEvent<HTMLButtonElement>) => void, cls?: string, showLabel = true) => (
     <button onClick={onClick} title={label} className={cn("inline-flex items-center gap-1.5 rounded-xl px-2.5 py-2 text-[13.5px] font-semibold text-muted hover:bg-surface-2 hover:text-fg", cls)}>
       {icon}
-      {showLabel && <span className="whitespace-nowrap max-xl:hidden">{label}</span>}
+      {showLabel && <span className="hidden whitespace-nowrap @[720px]:inline">{label}</span>}
     </button>
   );
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex shrink-0 items-center gap-0.5 border-b border-line px-2 py-1.5 md:px-3">
+      <div className="@container flex shrink-0 items-center gap-0.5 overflow-hidden border-b border-line px-2 py-1.5 md:px-3">
         {onBack && (
           <button onClick={onBack} className="-ml-1 flex items-center rounded-xl py-2 pr-2 text-[15px] font-semibold text-accent">
             <ChevronLeft className="size-5" />
             {t("common.back")}
           </button>
         )}
+        {toolbarBtn(<Reply className="size-[18px]" />, t("mail.reply"), () => void answer("reply"))}
+        {toolbarBtn(<ReplyAll className="size-[18px]" />, t("mail.replyAll"), () => void answer("all"))}
+        {toolbarBtn(<CornerUpRight className="size-[18px]" />, t("mail.forward"), () => void answer("forward"))}
         <div className="flex-1" />
         {inTrash
           ? toolbarBtn(<Undo2 className="size-[18px]" />, t("mail.restore"), done(() => act(allIds, "inbox", t("mail.done.restored"))))
@@ -463,7 +535,7 @@ export function Reader({ id, onBack, onDone }: { id: number; onBack?: () => void
               {account && (
                 <span className="inline-flex items-center gap-1.5 font-semibold">
                   <span className="size-2 rounded-full" style={{ background: account.color }} />
-                  {account.label || account.email}
+                  {accountName(account, accounts.data)}
                 </span>
               )}
               {list.length > 1 && <span>· {t("mail.inThread", { n: list.length })}</span>}

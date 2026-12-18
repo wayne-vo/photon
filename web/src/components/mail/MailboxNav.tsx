@@ -1,12 +1,47 @@
 import { useMemo, useState, type ReactNode } from "react";
-import { NavLink } from "react-router";
+import { NavLink, useNavigate } from "react-router";
+import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle, Archive, Briefcase, CalendarClock, ChevronDown, ChevronRight, Clock, File, FileText, Flag, Folder, FolderPlus, Home, Inbox,
-  Layers, Mail, Paperclip, Receipt, Send, ShieldAlert, Star, Sun, Trash2,
+  Layers, Mail, MailOpen, Paperclip, Pencil, Receipt, RefreshCw, Send, Settings, ShieldAlert, Star, Sun, Trash2, Eraser, EyeOff,
 } from "lucide-react";
-import { useT, type MessageKey } from "@/lib/i18n";
-import { boxPath, setArea, useArea, useOverview, type Account, type Folder as FolderT } from "@/lib/mail";
+import { api } from "@/lib/api";
+import { errorMessage, useT, type MessageKey } from "@/lib/i18n";
+import { accountName, boxPath, invalidateMail, setArea, undo, useAccounts, useArea, useOverview, type Account, type AreaFilter, type Folder as FolderT } from "@/lib/mail";
+import { contextMenu, type MenuItem } from "@/components/Menu";
+import { askConfirm, askText } from "@/components/Prompt";
+import { toast } from "@/components/Toast";
 import { cn, Segmented } from "@/components/ui";
+
+type T = ReturnType<typeof useT>["t"];
+
+/** "Mark all as read" for a list, with undo. */
+export async function markBoxRead(qc: QueryClient, t: T, box: string, area: AreaFilter) {
+  try {
+    const r = await api<{ count: number; undo: string | null }>("/mail/read-all", { body: { box, area } });
+    void invalidateMail(qc);
+    toast({
+      text: r.count ? t("menu.markedRead", { n: r.count }) : t("menu.nothingUnread"),
+      action: r.undo ? { label: t("mail.undo"), run: async () => { await undo(r.undo!); void invalidateMail(qc); } } : undefined,
+    });
+  } catch (e) {
+    toast({ text: errorMessage(t, e), tone: "danger" });
+  }
+}
+
+async function refresh(qc: QueryClient, t: T, body: { accountId?: number; folderId?: number }) {
+  await api("/mail/sync", { body }).catch(() => undefined);
+  window.setTimeout(() => void invalidateMail(qc), 1500);
+  toast({ text: t("mail.checking"), ms: 2000 });
+}
+
+/** Rename a mailbox (its label); empty = back to the automatic name. */
+export async function renameAccount(qc: QueryClient, t: T, a: Account, all?: Account[]) {
+  const v = await askText({ title: t("menu.renameMailbox"), label: t("mailboxes.label"), value: a.label || accountName(a, all), placeholder: accountName({ ...a, label: "" }, all) });
+  if (v === null) return;
+  await api(`/mail/accounts/${a.id}`, { method: "PATCH", body: { label: v } }).catch((e) => toast({ text: errorMessage(t, e), tone: "danger" }));
+  void qc.invalidateQueries({ queryKey: ["mail"] });
+}
 
 const ROLE_ICON: Record<string, typeof Inbox> = { inbox: Inbox, sent: Send, drafts: File, archive: Archive, trash: Trash2, junk: ShieldAlert };
 const ROLE_KEY: Record<string, MessageKey> = {
@@ -14,21 +49,24 @@ const ROLE_KEY: Record<string, MessageKey> = {
 };
 const ROLE_ORDER = ["inbox", "drafts", "sent", "archive", "junk", "trash"];
 
-function Row({ to, icon: Icon, label, count, color, depth = 0, onNavigate, end = true, trailing }: {
+function Row({ to, icon: Icon, label, count, color, depth = 0, onNavigate, end = true, trailing, menu }: {
   to: string; icon: typeof Inbox; label: string; count?: number; color?: string; depth?: number; onNavigate?: () => void; end?: boolean; trailing?: ReactNode;
+  menu?: () => MenuItem[];
 }) {
+  const ctx = menu ? contextMenu(menu) : undefined;
   return (
     <NavLink
       to={to}
       end={end}
       onClick={onNavigate}
+      {...ctx}
       className={({ isActive }) =>
         cn(
           "group flex h-10 items-center gap-2.5 rounded-xl pr-2.5 text-[14px] font-semibold transition",
           isActive ? "bg-accent-soft text-fg" : "text-muted hover:bg-surface-2 hover:text-fg",
         )
       }
-      style={{ paddingLeft: 10 + depth * 14 }}
+      style={{ paddingLeft: 10 + depth * 14, ...ctx?.style }}
     >
       {({ isActive }) => (
         <>
@@ -56,6 +94,10 @@ export function folderName(f: FolderT, t: (k: MessageKey) => string) {
 
 function AccountSection({ account, folders, onNavigate, onNewFolder }: { account: Account; folders: FolderT[]; onNavigate?: () => void; onNewFolder?: (a: Account) => void }) {
   const { t } = useT();
+  const qc = useQueryClient();
+  const navigate = useNavigate();
+  const accounts = useAccounts();
+  const area = useArea();
   const storageKey = `photon.nav.${account.id}`;
   const [open, setOpen] = useState(() => {
     try {
@@ -73,16 +115,105 @@ function AccountSection({ account, folders, onNavigate, onNewFolder }: { account
     }
   };
   const { roles, rest } = useMemo(() => folderTree(folders), [folders]);
+  const canFolders = account.provider !== "disposable";
+  const name = accountName(account, accounts.data);
+
+  const accountMenu = (): MenuItem[] => [
+    { label: t("common.refresh"), icon: <RefreshCw />, onClick: () => void refresh(qc, t, { accountId: account.id }) },
+    { label: t("menu.markAllRead"), icon: <MailOpen />, onClick: () => void markBoxRead(qc, t, `inbox:${account.id}`, "all") },
+    { label: t("common.rename"), icon: <Pencil />, separator: true, onClick: () => void renameAccount(qc, t, account, accounts.data) },
+    ...(canFolders && onNewFolder ? [{ label: t("mail.folder.new"), icon: <FolderPlus />, onClick: () => onNewFolder(account) }] : []),
+    {
+      label: t("menu.area"),
+      icon: account.area === "work" ? <Briefcase /> : <Home />,
+      items: (["private", "work"] as const).map((v) => ({
+        label: `${account.area === v ? "✓ " : ""}${t(v === "work" ? "mail.area.work" : "mail.area.private")}`,
+        onClick: async () => {
+          await api(`/mail/accounts/${account.id}`, { method: "PATCH", body: { area: v } });
+          void qc.invalidateQueries({ queryKey: ["mail"] });
+          // Keep it in sight when the current area would hide it now.
+          if (area !== "all" && area !== v) setArea(v);
+        },
+      })),
+    },
+    { label: open ? t("menu.collapse") : t("menu.expand"), icon: open ? <ChevronRight /> : <ChevronDown />, onClick: toggle },
+    { label: t("menu.mailboxSettings"), icon: <Settings />, separator: true, onClick: () => navigate(`/settings/mailboxes?edit=${account.id}`) },
+    {
+      label: t("menu.disableMailbox"),
+      icon: <EyeOff />,
+      onClick: async () => {
+        if (!(await askConfirm({ title: t("menu.disableMailbox"), text: t("menu.disableMailboxText", { name }), confirm: t("menu.disable") }))) return;
+        await api(`/mail/accounts/${account.id}`, { method: "PATCH", body: { enabled: false } });
+        void qc.invalidateQueries({ queryKey: ["mail"] });
+      },
+    },
+  ];
+
+  const folderMenu = (f: FolderT): MenuItem[] => {
+    const own = !f.role || f.role === "";
+    const box = `folder:${f.id}`;
+    return [
+      { label: t("menu.markAllRead"), icon: <MailOpen />, disabled: !f.unread, onClick: () => void markBoxRead(qc, t, box, "all") },
+      { label: t("common.refresh"), icon: <RefreshCw />, onClick: () => void refresh(qc, t, { folderId: f.id }) },
+      ...(canFolders
+        ? [
+            { label: t("menu.newSubfolder"), icon: <FolderPlus />, separator: true, onClick: () => onNewFolder?.(account) },
+            ...(own
+              ? [
+                  {
+                    label: t("common.rename"),
+                    icon: <Pencil />,
+                    onClick: async () => {
+                      const v = await askText({ title: t("menu.renameFolder"), label: t("mail.folder.name"), value: f.name });
+                      if (!v || v === f.name) return;
+                      await api(`/mail/folders/${f.id}`, { method: "PATCH", body: { name: v } }).catch((e) => toast({ text: errorMessage(t, e), tone: "danger" }));
+                      void invalidateMail(qc);
+                    },
+                  },
+                  {
+                    label: t("menu.deleteFolder"),
+                    icon: <Trash2 />,
+                    danger: true,
+                    onClick: async () => {
+                      if (!(await askConfirm({ title: t("menu.deleteFolder"), text: t("menu.deleteFolderText", { name: f.name }), confirm: t("common.delete"), danger: true }))) return;
+                      await api(`/mail/folders/${f.id}`, { method: "DELETE" }).catch((e) => toast({ text: errorMessage(t, e), tone: "danger" }));
+                      void invalidateMail(qc);
+                    },
+                  } as MenuItem,
+                ]
+              : []),
+          ]
+        : []),
+      ...(f.role === "trash" || f.role === "junk"
+        ? [
+            {
+              label: t("menu.emptyFolder"),
+              icon: <Eraser />,
+              danger: true,
+              separator: true,
+              disabled: !f.total,
+              onClick: async () => {
+                if (!(await askConfirm({ title: t("menu.emptyFolder"), text: t("menu.emptyFolderText", { name: folderName(f, t) }), confirm: t("menu.emptyFolder"), danger: true }))) return;
+                await api(`/mail/folders/${f.id}/empty`, { method: "POST" }).catch((e) => toast({ text: errorMessage(t, e), tone: "danger" }));
+                void invalidateMail(qc);
+              },
+            } as MenuItem,
+          ]
+        : []),
+    ];
+  };
+
+  const headCtx = contextMenu(accountMenu);
   return (
     <div className="mt-4">
-      <div className="group flex items-center gap-1 px-1">
-        <button onClick={toggle} className="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-1.5 py-1 text-left">
+      <div className="group flex items-center gap-1 px-1" {...headCtx}>
+        <button onClick={toggle} title={account.email} className="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-1.5 py-1 text-left">
           <span className="size-2.5 shrink-0 rounded-full" style={{ background: account.color }} />
-          <span className="min-w-0 flex-1 truncate text-[12px] font-bold tracking-[0.06em] text-subtle uppercase">{account.label || account.email}</span>
+          <span className="min-w-0 flex-1 truncate text-[13.5px] font-bold text-muted">{name}</span>
           {account.state === "error" && <AlertTriangle className="size-3.5 shrink-0 text-warning" />}
           {open ? <ChevronDown className="size-3.5 text-subtle" /> : <ChevronRight className="size-3.5 text-subtle" />}
         </button>
-        {onNewFolder && account.provider !== "disposable" && (
+        {onNewFolder && canFolders && (
           <button onClick={() => onNewFolder(account)} title={t("mail.folder.new")} className="rounded-lg p-1 text-subtle opacity-0 transition group-hover:opacity-100 hover:text-fg max-md:opacity-100">
             <FolderPlus className="size-3.5" />
           </button>
@@ -91,12 +222,12 @@ function AccountSection({ account, folders, onNavigate, onNewFolder }: { account
       {open && (
         <div className="mt-1 space-y-0.5">
           {roles.map((f) => (
-            <Row key={f.id} to={boxPath(`folder:${f.id}`)} icon={ROLE_ICON[f.role] ?? Folder} label={folderName(f, t)} count={f.role === "inbox" || f.role === "junk" ? f.unread : f.role === "drafts" ? f.total : 0} onNavigate={onNavigate} />
+            <Row key={f.id} to={boxPath(`folder:${f.id}`)} icon={ROLE_ICON[f.role] ?? Folder} label={folderName(f, t)} count={f.role === "inbox" || f.role === "junk" ? f.unread : f.role === "drafts" ? f.total : 0} onNavigate={onNavigate} menu={() => folderMenu(f)} />
           ))}
           {rest.map((f) => {
             const depth = f.path.split(f.delimiter || "/").length - 1;
             return f.selectable ? (
-              <Row key={f.id} to={boxPath(`folder:${f.id}`)} icon={Folder} label={f.name} count={f.unread} depth={depth} onNavigate={onNavigate} />
+              <Row key={f.id} to={boxPath(`folder:${f.id}`)} icon={Folder} label={f.name} count={f.unread} depth={depth} onNavigate={onNavigate} menu={() => folderMenu(f)} />
             ) : (
               <div key={f.id} className="flex h-9 items-center gap-2.5 pr-2 text-[13.5px] font-semibold text-subtle" style={{ paddingLeft: 10 + depth * 14 }}>
                 <Folder className="size-[18px]" /> {f.name}
@@ -128,6 +259,8 @@ export function AreaSwitch({ className }: { className?: string }) {
 
 export function MailboxNav({ onNavigate, onNewFolder }: { onNavigate?: () => void; onNewFolder?: (a: Account) => void }) {
   const { t } = useT();
+  const qc = useQueryClient();
+  const area = useArea();
   const overview = useOverview();
   const d = overview.data;
   const accounts = d?.accounts.filter((a) => a.enabled) ?? [];
@@ -148,7 +281,19 @@ export function MailboxNav({ onNavigate, onNewFolder }: { onNavigate?: () => voi
       <AreaSwitch />
       <div className="mt-3 space-y-0.5">
         {smart.map((s) => (
-          <Row key={s.box} to={boxPath(s.box)} icon={s.icon} label={t(s.key)} count={s.count} color={s.color} onNavigate={onNavigate} />
+          <Row
+            key={s.box}
+            to={boxPath(s.box)}
+            icon={s.icon}
+            label={t(s.key)}
+            count={s.count}
+            color={s.color}
+            onNavigate={onNavigate}
+            menu={() => [
+              ...(["drafts", "sent"].includes(s.box) ? [] : [{ label: t("menu.markAllRead"), icon: <MailOpen />, onClick: () => void markBoxRead(qc, t, s.box, area) }]),
+              { label: t("common.refresh"), icon: <RefreshCw />, onClick: () => void refresh(qc, t, {}) },
+            ]}
+          />
         ))}
         {!!d?.outbox.length && <Row to="/m/outbox" icon={CalendarClock} label={t("mail.box.outbox")} count={d.outbox.length} color="#e5484d" onNavigate={onNavigate} />}
       </div>

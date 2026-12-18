@@ -8,6 +8,8 @@ import { useMailEvents, useOverview } from "@/lib/mail";
 import { trackVisibility } from "@/lib/push";
 import { Composer } from "./mail/Composer";
 import { Toaster } from "./Toast";
+import { MenuHost } from "./Menu";
+import { PromptHost } from "./Prompt";
 import { cn } from "./ui";
 import { ErrorBoundary } from "./ErrorBoundary";
 
@@ -233,6 +235,8 @@ export function Shell() {
       <OfflineBanner />
       <Composer />
       <Toaster />
+      <MenuHost />
+      <PromptHost />
     </div>
   );
 }

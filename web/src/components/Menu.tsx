@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type MouseEvent as RMouseEvent, type ReactNode, type TouchEvent as RTouchEvent } from "react";
 import { createPortal } from "react-dom";
 import { cn } from "./ui";
 
@@ -80,4 +80,72 @@ export function useMenu() {
     },
     node: menu ? <Menu {...menu} onClose={() => setMenu(null)} /> : null,
   };
+}
+
+// ---- One app-wide context menu ---------------------------------------------------------
+// Every place with a right-click menu calls `showMenu` (or spreads `contextMenu(...)` onto an element);
+// <MenuHost /> in the Shell draws it. New features: think about what a right click (long press on touch) should offer.
+
+type MenuState = { x: number; y: number; items: MenuItem[] } | null;
+let menuState: MenuState = null;
+const menuListeners = new Set<() => void>();
+export function showMenu(x: number, y: number, items: MenuItem[]) {
+  menuState = items.length ? { x, y, items } : null;
+  menuListeners.forEach((l) => l());
+}
+export function hideMenu() {
+  showMenu(0, 0, []);
+}
+export function MenuHost() {
+  const m = useSyncExternalStore(
+    (cb) => {
+      menuListeners.add(cb);
+      return () => menuListeners.delete(cb);
+    },
+    () => menuState,
+  );
+  return m ? <Menu {...m} onClose={hideMenu} /> : null;
+}
+
+/** Handlers for an element: right click on a computer, long press on touch screens. */
+export function contextMenu(items: () => MenuItem[] | null | undefined) {
+  let timer: number | undefined;
+  let fired = false;
+  const open = (x: number, y: number) => {
+    const list = items();
+    if (list?.length) showMenu(x, y, list);
+  };
+  return {
+    onContextMenu: (e: RMouseEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      open(e.clientX, e.clientY);
+    },
+    onTouchStart: (e: RTouchEvent) => {
+      fired = false;
+      const p = e.touches[0];
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        fired = true;
+        open(p.clientX, p.clientY);
+      }, 550);
+    },
+    onTouchMove: () => window.clearTimeout(timer),
+    onTouchEnd: (e: RTouchEvent) => {
+      window.clearTimeout(timer);
+      // The long press opened the menu: no click/navigation afterwards.
+      if (fired && e.cancelable) e.preventDefault();
+    },
+    style: { WebkitTouchCallout: "none" } as const,
+  };
+}
+
+/** Copies text and confirms it. */
+export async function copyText(text: string, done: () => void) {
+  try {
+    await navigator.clipboard.writeText(text);
+    done();
+  } catch {
+    /* clipboard not allowed */
+  }
 }

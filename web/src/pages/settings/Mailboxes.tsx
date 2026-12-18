@@ -4,7 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, AtSign, Briefcase, Check, ChevronRight, Copy, ExternalLink, Home, Plus, Star, Trash2, Wifi } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
 import { errorMessage, useT, type MessageKey } from "@/lib/i18n";
-import { invalidateMail, useAccounts, type Account, type Area } from "@/lib/mail";
+import { accountName, invalidateMail, useAccounts, type Account, type Area } from "@/lib/mail";
 import { Badge, Button, Card, Field, Input, Modal, Notice, PageHeader, Segmented, Spinner, Toggle, cn } from "@/components/ui";
 
 interface Detected {
@@ -555,7 +555,7 @@ export function MailboxesPage() {
   const accounts = useAccounts();
   const [params, setParams] = useSearchParams();
   const [adding, setAdding] = useState(params.get("add") === "1");
-  const [editing, setEditing] = useState<number | null>(null);
+  const [editing, setEditing] = useState<number | null>(() => Number(params.get("edit")) || null);
   const editingAccount = accounts.data?.find((a) => a.id === editing);
   const byArea = (area: Area) => accounts.data?.filter((a) => a.area === area) ?? [];
   const list = (items: Account[]) =>
@@ -564,12 +564,12 @@ export function MailboxesPage() {
         {items.map((a, i) => (
           <button key={a.id} onClick={() => setEditing(a.id)} className={cn("flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-surface-2", i > 0 && "border-t border-line")}>
             <span className="inline-flex size-10 shrink-0 items-center justify-center rounded-xl text-[16px] font-bold text-white" style={{ background: a.color }}>
-              {(a.label || a.email)[0].toUpperCase()}
+              {accountName(a, accounts.data)[0].toUpperCase()}
             </span>
             <div className="min-w-0 flex-1">
-              <div className="truncate text-[15px] font-semibold">{a.label || a.email}</div>
+              <div className="truncate text-[15px] font-semibold">{accountName(a, accounts.data)}</div>
               <div className="truncate text-[12.5px] text-subtle">
-                {a.label ? a.email : a.name || a.provider}
+                {accountName(a, accounts.data) !== a.email ? a.email : a.name || a.provider}
                 {a.identities.length > 1 && ` · ${t("mailboxes.aliasCount", { n: a.identities.length - 1 })}`}
               </div>
             </div>

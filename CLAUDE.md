@@ -34,6 +34,9 @@ Intersphere (wayne-vo/intersphere); the mail ideas come from Stephan Baartz's "P
 - "Gleiter": a paper glider seen from above in blues (left wing #BAE6FD→#0EA5E9, right #60A5FA→#1D4ED8) on white. Sources: `web/public/icons/favicon.svg` (rounded, also the in-app logo) and `maskable.svg` (full bleed, motif inside the 80 % safe zone). PNGs: `rsvg-convert -w 512 favicon.svg -o icon-512.png`, `-w 192 … icon-192.png`, `-w 512 maskable.svg -o icon-maskable-512.png`, `-w 180 maskable.svg -o apple-touch-icon.png`. No SVG masks (Safari renders them blurry). When the icon changes, rename the `ASSETS` cache in `sw.js`.
 
 ## Conventions
+- Right click everywhere it makes sense: every list row, sidebar entry, card, person and attachment gets a context menu (long press on touch).
+  Use `contextMenu(() => items)` from `components/Menu.tsx` (one app-wide `<MenuHost />`), `askText` / `askConfirm` from `components/Prompt.tsx`
+  for rename/confirm dialogs. New features: decide what their right-click menu offers.
 - Mailbox credentials are per user, encrypted with `PHOTON_SECRET` (`crypto.ts`). Never return them to the client.
 - No personal addresses or hosts in the repo – everything is configured in the app (anyone can self-host it).
 - Check: `npm run typecheck && npm run build`.
