@@ -7,7 +7,7 @@ Intersphere (wayne-vo/intersphere); the mail ideas come from Stephan Baartz's "P
 ## Layout
 - `server/` – Node 24 / TypeScript / Hono. Entry `src/index.ts`.
   - `db.ts` – `node:sqlite`, append-only migrations (never edit an existing one, add a new entry).
-  - `totp.ts` / `twofactor.ts` – TOTP 2FA, recovery codes, login challenges; `cli.ts reset-2fa <user>` for lockouts.
+  - `totp.ts` / `twofactor.ts` – TOTP 2FA, recovery codes, login challenges; `cli.ts reset-2fa <user>` / `reset-password <user>` / `list-users` for lockouts.
   - `passkeys.ts` – WebAuthn (Face ID / Touch ID / security keys) via @simplewebauthn; relying party from `PUBLIC_URL`.
   - `auth.ts` – cookie sessions (hashed tokens), `requireUser` / `requireAdmin`, CSRF via mandatory `x-photon: 1` header on non-GET requests.
   - `routes/` – `auth`, `me`, `admin` (users), `avatars`, `mail` (everything under `/api/mail`).

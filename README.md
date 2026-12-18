@@ -55,7 +55,9 @@ journalctl -u photon-update -n 50
 ### Locked out?
 
 ```bash
-docker exec -it photon node server/dist/cli.js reset-2fa <username>
+docker exec -it photon node server/dist/cli.js reset-2fa <username>       # turn off two-factor
+docker exec -it photon node server/dist/cli.js reset-password <username>  # prints a temporary password
+docker exec -it photon node server/dist/cli.js list-users
 ```
 
 ## Development
