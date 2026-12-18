@@ -8,7 +8,7 @@ import { useAiReady } from "@/lib/ai";
 import { TriageDialog } from "@/components/ai/TriageDialog";
 import { api } from "@/lib/api";
 import { errorMessage, useT, type MessageKey } from "@/lib/i18n";
-import { boxPath, DRAG_MIME, invalidateMail, type DragMails, type MessageBody, useAccounts, useMessageList, useOverview, type MessageSummary } from "@/lib/mail";
+import { isLeaving, boxPath, DRAG_MIME, invalidateMail, type DragMails, type MessageBody, useAccounts, useMessageList, useOverview, type MessageSummary } from "@/lib/mail";
 import { openCompose, draftFrom, forwardFrom, replyFrom } from "@/lib/compose";
 import { usePref } from "@/lib/prefs";
 import { dropQueued, useOfflineQueue } from "@/lib/offlineOutbox";
@@ -526,6 +526,21 @@ export function MailPage() {
   // Stepping between mails replaces the history entry: "back" leads to the list, not through every mail.
   const open = useCallback((mid: number, replace = false) => navigate(boxPath(box, mid), { replace }), [navigate, box]);
   const nb = useNeighbours(id);
+  const qc = useQueryClient();
+  /** Fallback when the mail wasn't opened from a list on this screen (notification, Heute, Claude, reload): any cached list that holds it. */
+  const nextFromCache = useCallback(
+    (cur: number) => {
+      for (const [, d] of qc.getQueriesData<{ pages: { messages: MessageSummary[] }[] }>({ queryKey: ["mail", "list"] })) {
+        const l = (d?.pages.flatMap((p) => p.messages) ?? []).filter((m) => m.role !== "drafts" && (m.id === cur || !isLeaving(m.id)));
+        const i = l.findIndex((m) => m.id === cur);
+        if (i < 0) continue;
+        const n = l[i + 1] ?? l[i - 1];
+        if (n) return n.id;
+      }
+      return null;
+    },
+    [qc],
+  );
   const back = useCallback(() => navigate(box === "inbox" ? "/" : boxPath(box)), [navigate, box]);
 
   // Keyboard shortcuts (computer and iPad with keyboard).
@@ -541,7 +556,7 @@ export function MailPage() {
         document.querySelector(`[data-id="${target}"]`)?.scrollIntoView({ block: "nearest" });
       };
       const after = () => {
-        const n = id ? successor(id) : null;
+        const n = id ? (successor(id) ?? nextFromCache(id)) : null;
         if (n) open(n, true);
         else back();
       };
@@ -629,9 +644,20 @@ export function MailPage() {
 
   const done = () => {
     // After archiving/deleting the open mail: the reader stays and shows the next one in the list.
-    const next = id ? successor(id) : null;
-    if (next && next !== id) open(next, true);
-    else back();
+    const next = id ? (successor(id) ?? nextFromCache(id)) : null;
+    if (next && next !== id) return open(next, true);
+    if (!id) return back();
+    // Opened directly (link, reload on the phone): ask the server for the list once.
+    const cur = id;
+    void api<{ messages: MessageSummary[] }>(`/mail/list?box=${encodeURIComponent(box)}&area=all`)
+      .then((r) => {
+        const l = r.messages.filter((m) => m.role !== "drafts" && (m.id === cur || !isLeaving(m.id)));
+        const i = l.findIndex((m) => m.id === cur);
+        const n = i >= 0 ? (l[i + 1] ?? l[i - 1]) : undefined;
+        if (n) open(n.id, true);
+        else back();
+      })
+      .catch(back);
   };
   const step = {
     onPrev: nb.prev ? () => open(nb.prev!, true) : undefined,

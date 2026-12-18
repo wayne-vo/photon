@@ -222,6 +222,7 @@ export function useMessageList(p: ListParams) {
       return api<{ messages: MessageSummary[]; more: boolean; complete: boolean }>(`/mail/list?${s}`);
     },
     getNextPageParam: (last) => (last.more && last.messages.length ? last.messages[last.messages.length - 1].date : undefined),
+    select: (d) => (leaving.size ? { ...d, pages: d.pages.map((p) => ({ ...p, messages: p.messages.filter((m) => !leaving.has(m.id)) })) } : d),
     staleTime: 5_000,
   });
 }
@@ -266,16 +267,38 @@ function patchInLists(qc: QueryClient, ids: number[], patch: Partial<MessageSumm
 
 const REMOVING: Action[] = ["archive", "delete", "purge", "spam", "notSpam", "inbox", "move"];
 
+/**
+ * Mails just deleted/moved in this app: hidden from every list until their request is done and the lists were
+ * fetched again. A list request that was already under way (or answered before the server got to the
+ * second of several quick deletes) would otherwise show them again for a moment.
+ */
+const leaving = new Map<number, number>();
+export const isLeaving = (id: number) => leaving.has(id);
+
 export function useMailAction() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (v: { ids: number[]; action: Action; target?: number }) => api<{ ok: true; undo: string | null }>("/mail/actions", { body: v }),
-    onMutate: (v) => {
-      if (REMOVING.includes(v.action)) dropFromLists(qc, v.ids);
+    onMutate: async (v) => {
+      if (REMOVING.includes(v.action)) {
+        for (const id of v.ids) leaving.set(id, (leaving.get(id) ?? 0) + 1);
+        dropFromLists(qc, v.ids);
+        // Answers of list requests still on their way would put the mails back.
+        await qc.cancelQueries({ queryKey: ["mail", "list"] });
+        dropFromLists(qc, v.ids);
+      }
       else if (v.action === "seen" || v.action === "unseen") patchInLists(qc, v.ids, { seen: v.action === "seen", unreadCount: v.action === "seen" ? 0 : 1 });
       else if (v.action === "flag" || v.action === "unflag") patchInLists(qc, v.ids, { flagged: v.action === "flag", flaggedAny: v.action === "flag" });
     },
-    onSettled: () => void invalidateMail(qc),
+    onSettled: async (_d, _e, v) => {
+      await invalidateMail(qc).catch(() => undefined);
+      if (REMOVING.includes(v.action))
+        for (const id of v.ids) {
+          const n = (leaving.get(id) ?? 1) - 1;
+          if (n > 0) leaving.set(id, n);
+          else leaving.delete(id);
+        }
+    },
   });
 }
 
