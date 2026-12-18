@@ -76,7 +76,7 @@ export function MessageRow({
   const unread = m.unreadCount > 0;
   const longPress = useRef<number | undefined>(undefined);
   return (
-    <div className="relative overflow-hidden rounded-2xl">
+    <div className="relative overflow-hidden">
       {dx !== 0 && (
         <div className={cn("absolute inset-0 flex items-center px-5 text-white", dx > 0 ? "justify-start bg-[#3b82f6]" : "justify-end bg-accent-2")}>
           {dx > 0 ? (unread ? <MailOpen className="size-5" /> : <Mail className="size-5" />) : <Archive className="size-5" />}
@@ -104,9 +104,8 @@ export function MessageRow({
         onTouchEnd={() => window.clearTimeout(longPress.current)}
         style={{ transform: dx ? `translateX(${dx}px)` : undefined, transition: dx ? "none" : "transform .2s ease-out", WebkitTouchCallout: "none" }}
         className={cn(
-          "relative flex cursor-default gap-3 px-3 py-2.5 select-none",
+          "relative flex cursor-default gap-3 py-2.5 pr-4 pl-4 select-none",
           active ? "bg-accent-soft" : selected ? "bg-accent-soft/60" : "bg-surface hover:bg-surface-2",
-          "md:rounded-2xl",
         )}
       >
         <div className="relative mt-0.5">
@@ -120,6 +119,7 @@ export function MessageRow({
           {unread && !selecting && <span className="absolute -top-0.5 -left-0.5 size-3 rounded-full border-2 border-surface bg-accent" />}
         </div>
         <div className="min-w-0 flex-1">
+          <span className="pointer-events-none absolute right-0 bottom-0 left-[64px] h-px bg-line" aria-hidden />
           <div className="flex items-baseline gap-2">
             <span className={cn("min-w-0 flex-1 truncate text-[15px]", unread ? "font-bold" : "font-semibold")}>
               {m.vip && <Star className="mr-1 mb-0.5 inline size-3.5 fill-[#eab308] text-[#eab308]" />}
