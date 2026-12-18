@@ -1,17 +1,544 @@
-import { Inbox } from "lucide-react";
-import { useT } from "@/lib/i18n";
-import { PageHeader } from "@/components/ui";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Link, useLocation, useNavigate } from "react-router";
+import { useQueryClient } from "@tanstack/react-query";
+import {
+  Archive, CheckSquare, Inbox, ListFilter, Mail, MailOpen, Menu as MenuIcon, PenSquare, RefreshCw, RotateCw, Search, Settings, Star, Trash2, X,
+} from "lucide-react";
+import { api } from "@/lib/api";
+import { errorMessage, useT, type MessageKey } from "@/lib/i18n";
+import { boxPath, invalidateMail, useAccounts, useMessageList, useOverview, type MessageSummary } from "@/lib/mail";
+import { openCompose, draftFrom } from "@/lib/compose";
+import { usePref } from "@/lib/prefs";
+import { useMenu } from "@/components/Menu";
+import { toast } from "@/components/Toast";
+import { Button, Spinner, cn } from "@/components/ui";
+import { MailboxNav, AreaSwitch, folderName } from "@/components/mail/MailboxNav";
+import { LoadMore, MessageRow } from "@/components/mail/MessageList";
+import { Reader, useActionWithUndo } from "@/components/mail/Reader";
+import { NewFolderDialog } from "@/components/mail/FolderDialog";
 
-/** Placeholder until the mail view lands. */
-export function MailPage() {
+const BOX_TITLE: Record<string, MessageKey> = {
+  inbox: "mail.box.allInboxes", today: "mail.box.today", unread: "mail.box.unread", vip: "mail.box.vip", flagged: "mail.box.flagged",
+  snoozed: "mail.box.snoozed", invoices: "mail.box.invoices", attachments: "mail.box.attachments", drafts: "mail.box.drafts", sent: "mail.box.sent",
+  archive: "mail.box.archive", trash: "mail.box.trash", junk: "mail.box.junk", outbox: "mail.box.outbox",
+};
+const CATEGORIES: { value: string; key: MessageKey }[] = [
+  { value: "", key: "mail.cat.all" },
+  { value: "important", key: "mail.cat.important" },
+  { value: "invoice", key: "mail.cat.invoice" },
+  { value: "newsletter", key: "mail.cat.newsletter" },
+  { value: "notification", key: "mail.cat.notification" },
+];
+
+function useWide(query: string) {
+  const [m, setM] = useState(() => matchMedia(query).matches);
+  useEffect(() => {
+    const mq = matchMedia(query);
+    const on = () => setM(mq.matches);
+    mq.addEventListener("change", on);
+    return () => mq.removeEventListener("change", on);
+  }, [query]);
+  return m;
+}
+
+/** "/", "/m/<box>", "/m/<box>/<id>", "/mailboxes" */
+function parsePath(pathname: string) {
+  if (pathname === "/mailboxes") return { box: "inbox", id: null as number | null, boxes: true };
+  const m = /^\/m\/([^/]+)(?:\/(\d+))?/.exec(pathname);
+  if (!m) return { box: "inbox", id: null, boxes: false };
+  return { box: decodeURIComponent(m[1]), id: m[2] ? Number(m[2]) : null, boxes: false };
+}
+
+function Outbox() {
+  const { t, locale } = useT();
+  const overview = useOverview();
+  const qc = useQueryClient();
+  const items = overview.data?.outbox ?? [];
+  if (!items.length) return <p className="p-8 text-center text-muted">{t("mail.outboxEmpty")}</p>;
+  return (
+    <div className="space-y-2 p-3">
+      {items.map((o) => (
+        <div key={o.id} className="rounded-2xl border border-line bg-surface p-3">
+          <div className="text-[14.5px] font-semibold">{o.subject || t("mail.noSubject")}</div>
+          <div className="text-[13px] text-muted">{o.to.map((p) => p.address).join(", ")}</div>
+          <div className={cn("mt-1 text-[12.5px]", o.state === "failed" ? "text-danger" : "text-subtle")}>
+            {o.state === "failed" ? errorMessage(t, { code: o.error }) : t("mail.scheduled", { when: new Date(o.sendAt).toLocaleString(locale) })}
+          </div>
+          <div className="mt-2 flex gap-2">
+            {o.state === "failed" && (
+              <Button size="sm" onClick={async () => { await api(`/mail/outbox/${o.id}/retry`, { method: "POST" }); void invalidateMail(qc); }}>
+                {t("mail.retry")}
+              </Button>
+            )}
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={async () => {
+                const r = await api<{ mail: Record<string, unknown> }>(`/mail/outbox/${o.id}/undo`, { method: "POST" }).catch(() => null);
+                if (!r) await api(`/mail/outbox/${o.id}`, { method: "DELETE" });
+                void invalidateMail(qc);
+                if (r) openCompose({ ...(r.mail as object), html: String(r.mail.html ?? "") });
+              }}
+            >
+              {o.state === "failed" ? t("mail.discard") : t("mail.edit")}
+            </Button>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function EmptyMailboxes() {
   const { t } = useT();
   return (
-    <div className="space-y-6">
-      <PageHeader title={t("nav.mail")} />
-      <div className="flex flex-col items-center gap-3 rounded-3xl border border-line bg-surface p-10 text-center shadow-card">
-        <Inbox className="size-10 text-accent" />
-        <p className="text-muted">{t("mail.comingSoon")}</p>
+    <div className="flex h-full flex-col items-center justify-center gap-4 p-8 text-center">
+      <span className="inline-flex size-16 items-center justify-center rounded-3xl bg-accent-gradient text-white shadow-float">
+        <Mail className="size-8" />
+      </span>
+      <div>
+        <h2 className="font-display text-[22px] font-extrabold">{t("mail.welcome.title")}</h2>
+        <p className="mt-1 max-w-sm text-[14.5px] text-muted">{t("mail.welcome.text")}</p>
       </div>
+      <Link to="/settings/mailboxes?add=1">
+        <Button variant="primary" size="lg">
+          {t("mailboxes.add")}
+        </Button>
+      </Link>
+    </div>
+  );
+}
+
+function ListPane({ box, activeId, onOpen, onMenu }: { box: string; activeId: number | null; onOpen: (id: number) => void; onMenu?: () => void }) {
+  const { t } = useT();
+  const qc = useQueryClient();
+  const overview = useOverview();
+  const accounts = useAccounts();
+  const [q, setQ] = useState("");
+  const [query, setQuery] = useState("");
+  const [category, setCategory] = useState("");
+  const [onlyUnread, setOnlyUnread] = useState(false);
+  const [threads] = usePref<boolean>("mail.threads", true);
+  const [categories] = usePref<boolean>("mail.categories", true);
+  const [selecting, setSelecting] = useState(false);
+  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const lastClicked = useRef<number | null>(null);
+  const [serverHits, setServerHits] = useState<MessageSummary[] | null>(null);
+  const [searchingServer, setSearchingServer] = useState(false);
+  const act = useActionWithUndo();
+  const menu = useMenu();
+  const searching = !!query;
+  const list = useMessageList({ box: searching ? "search" : box, q: query, category: box === "inbox" || box.startsWith("inbox:") ? category : "", unread: onlyUnread, threads });
+
+  useEffect(() => {
+    const h = window.setTimeout(() => setQuery(q.trim()), 250);
+    return () => window.clearTimeout(h);
+  }, [q]);
+  useEffect(() => {
+    setSelected(new Set());
+    setSelecting(false);
+    setServerHits(null);
+  }, [box, query]);
+
+  const messages = useMemo(() => {
+    const l = list.data?.pages.flatMap((p) => p.messages) ?? [];
+    if (!serverHits) return l;
+    const ids = new Set(l.map((m) => m.id));
+    return [...l, ...serverHits.filter((m) => !ids.has(m.id))];
+  }, [list.data, serverHits]);
+  const accountById = useMemo(() => new Map((accounts.data ?? []).map((a) => [a.id, a])), [accounts.data]);
+  const multiAccount = (overview.data?.accounts.length ?? 0) > 1;
+  const isFolder = box.startsWith("folder:");
+  const folder = isFolder ? overview.data?.folders.find((f) => f.id === Number(box.split(":")[1])) : undefined;
+  const title = searching ? t("mail.searchResults") : folder ? folderName(folder, t) : t(BOX_TITLE[box.split(":")[0]] ?? "mail.box.allInboxes");
+  const showCats = categories && (box === "inbox" || folder?.role === "inbox") && !searching;
+  const lastPage = list.data?.pages.at(-1);
+  const canOlder = isFolder && !list.hasNextPage && lastPage && !lastPage.complete;
+
+  const toggle = (id: number, shift: boolean) => {
+    setSelecting(true);
+    setSelected((s) => {
+      const n = new Set(s);
+      if (shift && lastClicked.current != null) {
+        const a = messages.findIndex((m) => m.id === lastClicked.current);
+        const b = messages.findIndex((m) => m.id === id);
+        for (const m of messages.slice(Math.min(a, b), Math.max(a, b) + 1)) n.add(m.id);
+      } else if (n.has(id)) n.delete(id);
+      else n.add(id);
+      lastClicked.current = id;
+      return n;
+    });
+  };
+  /** A list row stands for its whole conversation in threaded lists. */
+  const threadIds = async (ids: number[]) => {
+    if (!threads) return ids;
+    const out = new Set<number>();
+    for (const id of ids) {
+      const m = messages.find((x) => x.id === id);
+      if (!m || m.count <= 1) out.add(id);
+      else {
+        const th = await api<{ messages: MessageSummary[] }>(`/mail/threads/${id}`).catch(() => null);
+        (th?.messages.filter((x) => !["sent", "drafts"].includes(x.role)) ?? [m]).forEach((x) => out.add(x.id));
+      }
+    }
+    return [...out];
+  };
+  const bulk = async (action: "archive" | "delete" | "seen" | "unseen" | "flag", label: string) => {
+    const ids = await threadIds([...selected]);
+    setSelecting(false);
+    setSelected(new Set());
+    await act(ids, action, label);
+  };
+
+  const rowMenu = (m: MessageSummary, x: number, y: number) =>
+    menu.open(x, y, [
+      { label: m.unreadCount ? t("mail.markRead") : t("mail.markUnread"), icon: m.unreadCount ? <MailOpen /> : <Mail />, onClick: async () => act(await threadIds([m.id]), m.unreadCount ? "seen" : "unseen", m.unreadCount ? t("mail.done.read") : t("mail.done.unread")) },
+      { label: m.flaggedAny ? t("mail.unflag") : t("mail.flag"), icon: <Star />, onClick: async () => act(await threadIds([m.id]), m.flaggedAny ? "unflag" : "flag", m.flaggedAny ? t("mail.done.unflagged") : t("mail.done.flagged")) },
+      { label: t("mail.archive"), icon: <Archive />, onClick: async () => act(await threadIds([m.id]), "archive", t("mail.done.archived")) },
+      { label: t("mail.delete"), icon: <Trash2 />, danger: true, onClick: async () => act(await threadIds([m.id]), "delete", t("mail.done.deleted")) },
+      { label: t("mail.select"), icon: <CheckSquare />, separator: true, onClick: () => toggle(m.id, false) },
+    ]);
+
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="shrink-0 px-3 pt-3 pb-2 md:px-4">
+        <div className="flex items-center gap-1">
+          {onMenu && (
+            <button onClick={onMenu} className="-ml-1 rounded-xl p-2 text-muted hover:bg-surface-2 hover:text-fg" title={t("mail.mailboxes")}>
+              <MenuIcon className="size-5" />
+            </button>
+          )}
+          <div className="min-w-0 flex-1">
+            <h1 className="truncate font-display text-[24px] leading-tight font-extrabold tracking-tight md:text-[26px]">{title}</h1>
+          </div>
+          {selecting ? (
+            <button onClick={() => { setSelecting(false); setSelected(new Set()); }} className="rounded-xl px-2.5 py-1.5 text-[15px] font-semibold text-accent">
+              {t("common.done")}
+            </button>
+          ) : (
+            <>
+              <button onClick={() => setSelecting(true)} className="rounded-xl p-2 text-muted hover:bg-surface-2 hover:text-fg" title={t("mail.select")}>
+                <CheckSquare className="size-[19px]" />
+              </button>
+              <button
+                onClick={async () => {
+                  await api("/mail/sync", { body: box.startsWith("folder:") ? { folderId: Number(box.split(":")[1]) } : {} }).catch(() => undefined);
+                  window.setTimeout(() => void invalidateMail(qc), 1500);
+                  toast({ text: t("mail.checking"), ms: 2000 });
+                }}
+                className="rounded-xl p-2 text-muted hover:bg-surface-2 hover:text-fg"
+                title={t("mail.refresh")}
+              >
+                <RefreshCw className={cn("size-[19px]", list.isFetching && "animate-spin")} />
+              </button>
+              <button
+                onClick={() => openCompose()}
+                className="rounded-xl p-2 text-accent hover:bg-accent-soft max-md:hidden"
+                title={t("mail.newMail")}
+              >
+                <PenSquare className="size-[19px]" />
+              </button>
+            </>
+          )}
+        </div>
+        <div className="mt-2 flex items-center gap-2">
+          <label className="flex h-10 min-w-0 flex-1 items-center gap-2 rounded-xl border border-line bg-surface-2 px-3 focus-within:border-accent focus-within:ring-4 focus-within:ring-accent-soft">
+            <Search className="size-4 shrink-0 text-subtle" />
+            <input
+              id="mail-search"
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              onKeyDown={(e) => e.key === "Escape" && (setQ(""), (e.target as HTMLInputElement).blur())}
+              placeholder={t("mail.searchPlaceholder")}
+              type="search"
+              enterKeyHint="search"
+              className="min-w-0 flex-1 bg-transparent text-[15px] outline-none placeholder:text-subtle"
+            />
+            {q && (
+              <button onClick={() => setQ("")} className="text-subtle hover:text-fg">
+                <X className="size-4" />
+              </button>
+            )}
+          </label>
+          <button
+            onClick={() => setOnlyUnread(!onlyUnread)}
+            title={t("mail.onlyUnread")}
+            className={cn("inline-flex h-10 items-center rounded-xl border px-2.5", onlyUnread ? "border-accent bg-accent-soft text-accent" : "border-line bg-surface-2 text-muted")}
+          >
+            <ListFilter className="size-4" />
+          </button>
+        </div>
+        {showCats && (
+          <div className="no-scrollbar -mx-1 mt-2 flex gap-1.5 overflow-x-auto px-1">
+            {CATEGORIES.map((c) => (
+              <button
+                key={c.value}
+                onClick={() => setCategory(c.value)}
+                className={cn(
+                  "shrink-0 rounded-full px-3 py-1 text-[13px] font-semibold transition",
+                  category === c.value ? "bg-accent-gradient text-white" : "border border-line bg-surface text-muted hover:text-fg",
+                )}
+              >
+                {t(c.key)}
+              </button>
+            ))}
+          </div>
+        )}
+        {selecting && (
+          <div className="mt-2 flex items-center gap-1 rounded-2xl border border-line bg-surface p-1">
+            <span className="px-2 text-[13px] font-semibold text-muted">{t("mail.selected", { n: selected.size })}</span>
+            <div className="flex-1" />
+            <button disabled={!selected.size} onClick={() => void bulk("seen", t("mail.done.read"))} className="rounded-lg p-2 text-muted hover:bg-surface-2 disabled:opacity-40" title={t("mail.markRead")}>
+              <MailOpen className="size-[18px]" />
+            </button>
+            <button disabled={!selected.size} onClick={() => void bulk("flag", t("mail.done.flagged"))} className="rounded-lg p-2 text-muted hover:bg-surface-2 disabled:opacity-40" title={t("mail.flag")}>
+              <Star className="size-[18px]" />
+            </button>
+            <button disabled={!selected.size} onClick={() => void bulk("archive", t("mail.done.archived"))} className="rounded-lg p-2 text-muted hover:bg-surface-2 disabled:opacity-40" title={t("mail.archive")}>
+              <Archive className="size-[18px]" />
+            </button>
+            <button disabled={!selected.size} onClick={() => void bulk("delete", t("mail.done.deleted"))} className="rounded-lg p-2 text-muted hover:bg-danger-soft hover:text-danger disabled:opacity-40" title={t("mail.delete")}>
+              <Trash2 className="size-[18px]" />
+            </button>
+          </div>
+        )}
+      </div>
+
+      <div className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-28 md:px-2 md:pb-4">
+        {box === "outbox" ? (
+          <Outbox />
+        ) : list.isLoading ? (
+          <div className="flex justify-center py-16">
+            <Spinner />
+          </div>
+        ) : list.isError ? (
+          <div className="p-8 text-center text-[14px] text-danger">{errorMessage(t, list.error)}</div>
+        ) : !messages.length ? (
+          <div className="flex flex-col items-center gap-2 py-16 text-center text-muted">
+            <Inbox className="size-10 opacity-40" />
+            <p className="text-[14.5px]">{searching ? t("mail.noHits") : t("mail.empty")}</p>
+          </div>
+        ) : (
+          <div className="space-y-0.5">
+            {messages.map((m) => (
+              <MessageRow
+                key={m.id}
+                m={m}
+                account={accountById.get(m.accountId)}
+                showAccount={multiAccount && !isFolder}
+                active={m.id === activeId}
+                selected={selected.has(m.id)}
+                selecting={selecting}
+                onOpen={() => (m.role === "drafts" ? void api(`/mail/messages/${m.id}`).then((b) => openCompose(draftFrom(b as never))) : onOpen(m.id))}
+                onToggleSelect={(shift) => toggle(m.id, shift)}
+                onSwipeLeft={async () => act(await threadIds([m.id]), "archive", t("mail.done.archived"))}
+                onSwipeRight={async () => act(await threadIds([m.id]), m.unreadCount ? "seen" : "unseen", m.unreadCount ? t("mail.done.read") : t("mail.done.unread"))}
+                onContext={(x, y) => rowMenu(m, x, y)}
+              />
+            ))}
+            <LoadMore active={!!list.hasNextPage && !list.isFetchingNextPage} onMore={() => void list.fetchNextPage()} />
+            {list.isFetchingNextPage && (
+              <div className="flex justify-center py-4">
+                <Spinner />
+              </div>
+            )}
+            {canOlder && (
+              <div className="flex justify-center py-4">
+                <Button size="sm" onClick={async () => { await api(`/mail/folders/${box.split(":")[1]}/older`, { method: "POST" }).catch(() => undefined); void invalidateMail(qc); }}>
+                  {t("mail.loadOlder")}
+                </Button>
+              </div>
+            )}
+            {searching && !serverHits && (
+              <div className="flex justify-center py-4">
+                <Button
+                  size="sm"
+                  loading={searchingServer}
+                  icon={<RotateCw className="size-3.5" />}
+                  onClick={async () => {
+                    setSearchingServer(true);
+                    const r = await api<{ messages: MessageSummary[] }>("/mail/search/server", { body: { q: query } }).catch(() => ({ messages: [] }));
+                    setServerHits(r.messages);
+                    setSearchingServer(false);
+                  }}
+                >
+                  {t("mail.searchServer")}
+                </Button>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+      {menu.node}
+    </div>
+  );
+}
+
+function NavDrawer({ onClose, onNewFolder }: { onClose: () => void; onNewFolder: (accountId: number) => void }) {
+  return (
+    <div className="fixed inset-0 z-[60] xl:hidden">
+      <div className="absolute inset-0 bg-black/30" onClick={onClose} />
+      <div className="absolute inset-y-0 left-0 w-[300px] overflow-y-auto border-r border-line glass p-3 pt-[max(1rem,env(safe-area-inset-top))] shadow-float animate-fade-up">
+        <MailboxNav onNavigate={onClose} onNewFolder={(a) => onNewFolder(a.id)} />
+      </div>
+    </div>
+  );
+}
+
+export function MailPage() {
+  const { t } = useT();
+  const { pathname } = useLocation();
+  const navigate = useNavigate();
+  const { box, id, boxes } = parsePath(pathname);
+  const wide = useWide("(min-width: 740px)");
+  const xl = useWide("(min-width: 1280px)");
+  const overview = useOverview();
+  const [drawer, setDrawer] = useState(false);
+  const [newFolder, setNewFolder] = useState<number | null>(null);
+  const act = useActionWithUndo();
+
+  const open = useCallback((mid: number) => navigate(boxPath(box, mid)), [navigate, box]);
+  const back = useCallback(() => navigate(box === "inbox" ? "/" : boxPath(box)), [navigate, box]);
+
+  // Keyboard shortcuts (computer and iPad with keyboard).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement;
+      if (e.metaKey || e.ctrlKey || e.altKey || el.closest("input,textarea,[contenteditable=true],select")) return;
+      if (document.querySelector('[role="dialog"],[role="menu"]')) return;
+      const rows = [...document.querySelectorAll<HTMLElement>("[data-id]")];
+      const idx = rows.findIndex((r) => Number(r.dataset.id) === id);
+      const go = (d: number) => {
+        const r = rows[idx < 0 ? 0 : idx + d];
+        if (r) {
+          open(Number(r.dataset.id));
+          r.scrollIntoView({ block: "nearest" });
+        }
+      };
+      switch (e.key) {
+        case "j":
+        case "ArrowDown":
+          go(1);
+          break;
+        case "k":
+        case "ArrowUp":
+          go(-1);
+          break;
+        case "n":
+          openCompose();
+          break;
+        case "/":
+          document.getElementById("mail-search")?.focus();
+          break;
+        case "e":
+          if (id) void act([id], "archive", t("mail.done.archived")).then(() => go(1));
+          break;
+        case "#":
+        case "Delete":
+        case "Backspace":
+          if (id) void act([id], "delete", t("mail.done.deleted")).then(() => go(1));
+          break;
+        case "u":
+          if (id) void act([id], "unseen", t("mail.done.unread"));
+          break;
+        case "s":
+          if (id) void act([id], "flag", t("mail.done.flagged"));
+          break;
+        case "Escape":
+          if (id) back();
+          break;
+        default:
+          return;
+      }
+      e.preventDefault();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [id, open, back, act, t]);
+
+  if (!wide && boxes) {
+    return (
+      <div className="px-4 pt-6 pb-32">
+        <div className="mb-4 flex items-center justify-between">
+          <h1 className="font-display text-[34px] font-extrabold tracking-tight">{t("mail.mailboxes")}</h1>
+          <Link to="/settings/mailboxes" className="rounded-xl p-2 text-muted">
+            <Settings className="size-5" />
+          </Link>
+        </div>
+        <MailboxNav onNewFolder={(a) => setNewFolder(a.id)} />
+        {newFolder && <NewFolderDialog accountId={newFolder} onClose={() => setNewFolder(null)} />}
+      </div>
+    );
+  }
+  if (wide && boxes) {
+    navigate("/", { replace: true });
+    return null;
+  }
+
+  if (overview.data && overview.data.accounts.length === 0) {
+    return (
+      <div className="mail-root">
+        <div className="md:hidden px-4 pt-4">
+          <AreaSwitch />
+        </div>
+        <EmptyMailboxes />
+      </div>
+    );
+  }
+
+  const done = () => {
+    // After archiving/deleting the open mail: next one in the list (computer) or back (phone).
+    if (!wide) return back();
+    const rows = [...document.querySelectorAll<HTMLElement>("[data-id]")];
+    const idx = rows.findIndex((r) => Number(r.dataset.id) === id);
+    const next = rows[idx + 1] ?? rows[idx - 1];
+    if (next && Number(next.dataset.id) !== id) open(Number(next.dataset.id));
+    else back();
+  };
+
+  if (!wide) {
+    return (
+      <div className="mail-root">
+        {id ? <Reader id={id} onBack={back} onDone={done} /> : <ListPane box={box} activeId={null} onOpen={open} onMenu={() => navigate("/mailboxes")} />}
+        {!id && (
+          <button
+            onClick={() => openCompose()}
+            className="fixed right-5 bottom-[calc(env(safe-area-inset-bottom)+4.75rem)] z-30 inline-flex size-14 items-center justify-center rounded-full bg-accent-gradient text-white shadow-float active:scale-95"
+            aria-label={t("mail.newMail")}
+          >
+            <PenSquare className="size-6" />
+          </button>
+        )}
+        {newFolder && <NewFolderDialog accountId={newFolder} onClose={() => setNewFolder(null)} />}
+      </div>
+    );
+  }
+
+  return (
+    <div className="mail-root flex">
+      {xl && (
+        <aside className="w-[270px] shrink-0 overflow-y-auto border-r border-line px-3 py-4">
+          <button onClick={() => openCompose()} className="mb-3 flex h-11 w-full items-center justify-center gap-2 rounded-2xl bg-accent-gradient text-[15px] font-semibold text-white shadow-[0_8px_24px_-10px_var(--accent)]">
+            <PenSquare className="size-4" /> {t("mail.newMail")}
+          </button>
+          <MailboxNav onNewFolder={(a) => setNewFolder(a.id)} />
+        </aside>
+      )}
+      <section className="w-[360px] shrink-0 border-r border-line lg:w-[400px]">
+        <ListPane box={box} activeId={id} onOpen={open} onMenu={xl ? undefined : () => setDrawer(true)} />
+      </section>
+      <section className="min-w-0 flex-1">
+        {id ? (
+          <Reader id={id} onDone={done} />
+        ) : (
+          <div className="flex h-full flex-col items-center justify-center gap-2 text-subtle">
+            <Mail className="size-12 opacity-30" />
+            <p className="text-[14px]">{t("mail.pickOne")}</p>
+          </div>
+        )}
+      </section>
+      {drawer && <NavDrawer onClose={() => setDrawer(false)} onNewFolder={(a) => { setDrawer(false); setNewFolder(a); }} />}
+      {newFolder && <NewFolderDialog accountId={newFolder} onClose={() => setNewFolder(null)} />}
     </div>
   );
 }

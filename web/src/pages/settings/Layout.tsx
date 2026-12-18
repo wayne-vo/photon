@@ -1,5 +1,5 @@
 import { NavLink, Navigate, Outlet, useLocation, useNavigate } from "react-router";
-import { Camera, ChevronLeft, ChevronRight, Info, KeyRound, LogOut, Mail, Palette, User, Users } from "lucide-react";
+import { Camera, ChevronLeft, ChevronRight, Info, KeyRound, LogOut, Mail, Palette, SlidersHorizontal, User, Users } from "lucide-react";
 import { useMe } from "@/lib/api";
 import { useT, type MessageKey } from "@/lib/i18n";
 import { MyAvatar, useLogout } from "@/components/Shell";
@@ -16,6 +16,7 @@ function useGroups() {
         { to: "profile", key: "settings.profile", icon: User, color: "#7048e8" },
         { to: "appearance", key: "settings.appearance", icon: Palette, color: "#0d9488" },
         { to: "mailboxes", key: "settings.mailboxes", icon: Mail, color: "#3b82f6" },
+        { to: "mail", key: "settings.mail", icon: SlidersHorizontal, color: "#0ea5e9" },
         { to: "security", key: "settings.security", icon: KeyRound, color: "#17a673" },
       ],
     },

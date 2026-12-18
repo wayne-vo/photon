@@ -1,9 +1,12 @@
 import { useEffect, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { Inbox, LogOut, MoreHorizontal, Settings, WifiOff } from "lucide-react";
+import { Inbox, LogOut, MoreHorizontal, Settings, Mailbox, WifiOff } from "lucide-react";
 import { api, useMe } from "@/lib/api";
 import { useT, type MessageKey } from "@/lib/i18n";
+import { useMailEvents } from "@/lib/mail";
+import { Composer } from "./mail/Composer";
+import { Toaster } from "./Toast";
 import { cn } from "./ui";
 import { ErrorBoundary } from "./ErrorBoundary";
 
@@ -62,6 +65,8 @@ export function useLogout() {
 
 function Sidebar() {
   const { t } = useT();
+  const { pathname } = useLocation();
+  const inMail = pathname === "/" || pathname.startsWith("/m/");
   const { user } = useMe();
   const logout = useLogout();
   return (
@@ -81,7 +86,7 @@ function Sidebar() {
             className={({ isActive }) =>
               cn(
                 "group flex h-11 items-center gap-3 rounded-xl px-3 text-[14.5px] font-semibold transition justify-center lg:justify-start",
-                isActive ? "bg-accent-soft text-accent" : "text-muted hover:bg-surface-2 hover:text-fg",
+                isActive || (to === "/" && inMail) ? "bg-accent-soft text-accent" : "text-muted hover:bg-surface-2 hover:text-fg",
               )
             }
           >
@@ -128,7 +133,13 @@ function Sidebar() {
 
 function TabBar() {
   const { t } = useT();
-  const items = [...mainNav, { to: "/settings", key: "nav.more" as MessageKey, icon: MoreHorizontal, end: false }];
+  const { pathname } = useLocation();
+  const inMail = pathname === "/" || pathname.startsWith("/m/");
+  const items = [
+    ...mainNav,
+    { to: "/mailboxes", key: "mail.mailboxes" as MessageKey, icon: Mailbox, end: true },
+    { to: "/settings", key: "nav.more" as MessageKey, icon: MoreHorizontal, end: false },
+  ];
   return (
     <nav id="tabbar" className="fixed inset-x-0 bottom-0 z-30 border-t border-line glass pb-[max(0.35rem,env(safe-area-inset-bottom))] md:hidden">
       {/* Docked to the bottom edge like a native iOS tab bar. */}
@@ -141,7 +152,7 @@ function TabBar() {
             className={({ isActive }) =>
               cn(
                 "flex flex-1 flex-col items-center justify-center gap-0.5 py-1 text-[10.5px] font-semibold transition",
-                isActive ? "text-accent" : "text-subtle active:text-fg",
+                isActive || (to === "/" && inMail) ? "text-accent" : "text-subtle active:text-fg",
               )
             }
           >
@@ -180,26 +191,29 @@ function OfflineBanner() {
 
 export function Shell() {
   const { pathname } = useLocation();
+  useMailEvents();
+  const mail = pathname === "/" || pathname.startsWith("/m/") || pathname === "/mailboxes";
   return (
     <div className="min-h-dvh">
       <Sidebar />
       <main className="pt-safe md:pl-[76px] lg:pl-[248px]">
-        <div
-          key={pathname.split("/")[1]}
-          // The mail view uses the full width of big screens; settings stay narrower.
-          className={cn(
-            "mx-auto w-full px-4 pt-6 pb-32 sm:px-6 md:px-8 md:pt-10 md:pb-12",
-            pathname === "/" || pathname.startsWith("/m/") ? "max-w-[1920px] xl:px-10" : "max-w-7xl",
-          )}
-        >
-          {/* Keyed by path: navigating elsewhere clears an error. */}
-          <ErrorBoundary key={pathname}>
+        {mail ? (
+          <ErrorBoundary key="mail">
             <Outlet />
           </ErrorBoundary>
-        </div>
+        ) : (
+          <div key={pathname.split("/")[1]} className="mx-auto w-full max-w-7xl px-4 pt-6 pb-32 sm:px-6 md:px-8 md:pt-10 md:pb-12">
+            {/* Keyed by path: navigating elsewhere clears an error. */}
+            <ErrorBoundary key={pathname}>
+              <Outlet />
+            </ErrorBoundary>
+          </div>
+        )}
       </main>
       <TabBar />
       <OfflineBanner />
+      <Composer />
+      <Toaster />
     </div>
   );
 }

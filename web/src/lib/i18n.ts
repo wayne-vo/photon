@@ -1,12 +1,13 @@
 import { createContext, useContext } from "react";
 import type { Locale } from "./api";
+import { mailDe, mailEn } from "./i18n-mail";
 
 const de = {
+  ...mailDe,
   "app.name": "Photon",
   "app.tagline": "Alle Postfächer an einem Ort.",
 
   "nav.mail": "Post",
-  "mail.comingSoon": "Postfächer kommen im nächsten Schritt.",
   "viewer.zoomIn": "Vergrößern",
   "viewer.zoomOut": "Verkleinern",
   "viewer.zoomReset": "Auf Seitenbreite zurücksetzen",
@@ -197,11 +198,11 @@ const de = {
 export type MessageKey = keyof typeof de;
 
 const en: Record<MessageKey, string> = {
+  ...mailEn,
   "app.name": "Photon",
   "app.tagline": "All your mailboxes in one place.",
 
   "nav.mail": "Mail",
-  "mail.comingSoon": "Mailboxes arrive in the next step.",
   "viewer.zoomIn": "Zoom in",
   "viewer.zoomOut": "Zoom out",
   "viewer.zoomReset": "Reset to page width",

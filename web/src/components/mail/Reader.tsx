@@ -1,0 +1,475 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import {
+  Archive, BellOff, Bell, ChevronLeft, ChevronDown, ChevronUp, Code2, CornerUpLeft, CornerUpRight, Download, Eye, FileText, FolderInput, Image as ImageIcon,
+  Mail, MailOpen, MoreHorizontal, Printer, Reply, ReplyAll, ShieldAlert, ShieldOff, Star, Trash2, Undo2, UserX, MailX,
+} from "lucide-react";
+import { api } from "@/lib/api";
+import { useT, errorMessage } from "@/lib/i18n";
+import {
+  invalidateMail, undo as undoAction, useAccounts, useMailAction, useMessageBody, useOverview, useThread, displayName,
+  type Action, type MessageBody, type MessageSummary,
+} from "@/lib/mail";
+import { draftFrom, forwardFrom, openCompose, replyFrom, textToHtml, signatureHtml } from "@/lib/compose";
+import { formatBytes } from "@/lib/format";
+import { useMenu, type MenuItem } from "@/components/Menu";
+import { toast } from "@/components/Toast";
+import { Button, Spinner, cn } from "@/components/ui";
+import { MailFrame, TextBody } from "./MailFrame";
+import { SenderAvatar } from "./MessageList";
+import { folderName } from "./MailboxNav";
+
+function useIsDark() {
+  const [dark, setDark] = useState(() => document.documentElement.classList.contains("dark"));
+  useEffect(() => {
+    const mo = new MutationObserver(() => setDark(document.documentElement.classList.contains("dark")));
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+    return () => mo.disconnect();
+  }, []);
+  return dark;
+}
+
+/** Runs an action and offers "Undo" in a toast. */
+export function useActionWithUndo() {
+  const { t } = useT();
+  const qc = useQueryClient();
+  const action = useMailAction();
+  return async (ids: number[], a: Action, label: string, target?: number) => {
+    try {
+      const r = await action.mutateAsync({ ids, action: a, target });
+      toast({
+        text: label,
+        action: r.undo
+          ? {
+              label: t("mail.undo"),
+              run: async () => {
+                await undoAction(r.undo!).catch((e) => toast({ text: errorMessage(t, e), tone: "danger" }));
+                void invalidateMail(qc);
+              },
+            }
+          : undefined,
+      });
+    } catch (e) {
+      toast({ text: errorMessage(t, e), tone: "danger" });
+    }
+  };
+}
+
+function Attachments({ body }: { body: MessageBody }) {
+  const { locale } = useT();
+  if (!body.attachments.length) return null;
+  const base = `/api/mail/messages/${body.message.id}/parts/`;
+  return (
+    <div className="mt-4 flex flex-wrap gap-2">
+      {body.attachments.map((a) => {
+        const viewable = /^(image\/(png|jpe?g|gif|webp|heic|avif)|application\/pdf|text\/plain)/.test(a.type);
+        return (
+          <div key={a.part} className="flex max-w-full items-center gap-2.5 rounded-2xl border border-line bg-surface-2 py-2 pr-2 pl-3">
+            {a.type.startsWith("image/") ? <ImageIcon className="size-4 text-accent" /> : <FileText className="size-4 text-accent" />}
+            <div className="min-w-0">
+              <div className="max-w-[220px] truncate text-[13.5px] font-semibold">{a.name}</div>
+              <div className="text-[12px] text-subtle">{formatBytes(a.size, locale)}</div>
+            </div>
+            {viewable && (
+              <a href={`${base}${encodeURIComponent(a.part)}?inline=1`} target="_blank" rel="noopener" className="rounded-lg p-1.5 text-muted hover:bg-surface hover:text-fg">
+                <Eye className="size-4" />
+              </a>
+            )}
+            <a href={`${base}${encodeURIComponent(a.part)}`} download={a.name} className="rounded-lg p-1.5 text-muted hover:bg-surface hover:text-fg">
+              <Download className="size-4" />
+            </a>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function MessageCard({ summary, expanded, onToggle, onReply }: { summary: MessageSummary; expanded: boolean; onToggle: () => void; onReply: (b: MessageBody, kind: "reply" | "all" | "forward") => void }) {
+  const { t, locale } = useT();
+  const qc = useQueryClient();
+  const [images, setImages] = useState(false);
+  const [original, setOriginal] = useState(false);
+  const [details, setDetails] = useState(false);
+  const body = useMessageBody(summary.id, images);
+  const dark = useIsDark();
+  const accounts = useAccounts();
+  const b = body.data;
+  const m = b?.message ?? summary;
+  const own = accounts.data?.some((a) => a.email === m.from || a.identities.some((i) => i.email === m.from));
+  // Opening marks as read (the server too).
+  useEffect(() => {
+    if (expanded && !summary.seen) void api("/mail/actions", { body: { ids: [summary.id], action: "seen" } }).then(() => invalidateMail(qc)).catch(() => undefined);
+  }, [expanded, summary.id, summary.seen, qc]);
+
+  if (!expanded) {
+    return (
+      <button onClick={onToggle} className="flex w-full items-center gap-3 rounded-2xl border border-line bg-surface px-4 py-3 text-left shadow-card hover:bg-surface-2">
+        <SenderAvatar name={m.fromName} address={m.from} className="size-8 text-[12px]" />
+        <span className="w-40 shrink-0 truncate text-[14px] font-semibold">{own ? t("mail.me") : m.fromName || m.from}</span>
+        <span className="min-w-0 flex-1 truncate text-[13.5px] text-muted">{m.preview}</span>
+        <span className="shrink-0 text-[12.5px] text-subtle">{new Date(m.date).toLocaleDateString(locale, { day: "numeric", month: "short" })}</span>
+      </button>
+    );
+  }
+  const people = (l: { name: string; address: string }[]) => l.map((p) => displayName(p)).join(", ");
+  return (
+    <article className="rounded-3xl border border-line bg-surface p-4 shadow-card md:p-6">
+      <header className="flex items-start gap-3">
+        <SenderAvatar name={m.fromName} address={m.from} className="size-10" />
+        <div className="min-w-0 flex-1">
+          <div className="flex items-baseline gap-2">
+            <button onClick={onToggle} className="min-w-0 truncate text-left text-[15.5px] font-bold">
+              {m.vip && <Star className="mr-1 mb-0.5 inline size-3.5 fill-[#eab308] text-[#eab308]" />}
+              {m.fromName || m.from}
+            </button>
+            <span className="ml-auto shrink-0 text-[12.5px] text-subtle">
+              {new Date(m.date).toLocaleString(locale, { dateStyle: "medium", timeStyle: "short" })}
+            </span>
+          </div>
+          <button onClick={() => setDetails(!details)} className="flex max-w-full items-center gap-1 text-left text-[13px] text-muted">
+            <span className="truncate">
+              {t("mail.to")} {people(m.to) || "–"}
+              {m.cc.length ? `, ${t("mail.field.cc")}: ${people(m.cc)}` : ""}
+            </span>
+            {details ? <ChevronUp className="size-3.5 shrink-0" /> : <ChevronDown className="size-3.5 shrink-0" />}
+          </button>
+          {details && (
+            <div className="mt-2 space-y-0.5 rounded-xl bg-surface-2 p-3 text-[12.5px] text-muted">
+              <div>
+                <b>{t("mail.field.from")}:</b> {m.fromName} &lt;{m.from}&gt;
+              </div>
+              {m.replyTo && (
+                <div>
+                  <b>{t("mail.field.replyTo")}:</b> {m.replyTo}
+                </div>
+              )}
+              <div>
+                <b>{t("mail.field.to")}:</b> {m.to.map((p) => p.address).join(", ")}
+              </div>
+              {!!m.cc.length && (
+                <div>
+                  <b>{t("mail.field.cc")}:</b> {m.cc.map((p) => p.address).join(", ")}
+                </div>
+              )}
+              {b?.mailer && (
+                <div>
+                  <b>{t("mail.mailer")}:</b> {b.mailer}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </header>
+
+      {b && (b.trackers > 0 || b.blockedImages > 0) && (
+        <div className="mt-3 flex flex-wrap items-center gap-2 text-[12.5px] text-muted">
+          {b.trackers > 0 && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-success-soft px-2 py-0.5 font-semibold text-success">
+              <ShieldOff className="size-3.5" /> {t("mail.trackersBlocked", { n: b.trackers })}
+            </span>
+          )}
+          {b.blockedImages > 0 && (
+            <button onClick={() => setImages(true)} className="inline-flex items-center gap-1 rounded-full bg-surface-2 px-2 py-0.5 font-semibold hover:text-fg">
+              <ImageIcon className="size-3.5" /> {t("mail.loadImages")}
+            </button>
+          )}
+        </div>
+      )}
+
+      <div className="mt-4">
+        {body.isLoading ? (
+          <div className="flex justify-center py-10">
+            <Spinner />
+          </div>
+        ) : body.isError ? (
+          <p className="py-6 text-center text-[14px] text-danger">{errorMessage(t, body.error)}</p>
+        ) : b?.html ? (
+          <>
+            <MailFrame html={b.html} styles={b.styles} darken={dark && !original} />
+            {dark && (
+              <button onClick={() => setOriginal(!original)} className="mt-2 text-[12.5px] font-semibold text-subtle hover:text-fg">
+                {original ? t("mail.showDarkened") : t("mail.showOriginal")}
+              </button>
+            )}
+          </>
+        ) : (
+          <TextBody text={b?.text ?? ""} />
+        )}
+      </div>
+
+      {b && <Attachments body={b} />}
+
+      {b && (
+        <div className="mt-5 flex flex-wrap gap-2">
+          <Button size="sm" icon={<Reply className="size-3.5" />} onClick={() => onReply(b, "reply")}>
+            {t("mail.reply")}
+          </Button>
+          {m.to.length + m.cc.length > 1 && (
+            <Button size="sm" icon={<ReplyAll className="size-3.5" />} onClick={() => onReply(b, "all")}>
+              {t("mail.replyAll")}
+            </Button>
+          )}
+          <Button size="sm" icon={<CornerUpRight className="size-3.5" />} onClick={() => onReply(b, "forward")}>
+            {t("mail.forward")}
+          </Button>
+          {m.role === "drafts" && (
+            <Button size="sm" variant="primary" onClick={() => openCompose(draftFrom(b))}>
+              {t("mail.continueDraft")}
+            </Button>
+          )}
+        </div>
+      )}
+    </article>
+  );
+}
+
+function QuickReply({ last, onOpenFull }: { last: MessageSummary; onOpenFull: (text: string) => void }) {
+  const { t } = useT();
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const body = useMessageBody(last.id);
+  const accounts = useAccounts();
+  const qc = useQueryClient();
+  const send = async () => {
+    if (!body.data || !accounts.data || !text.trim()) return;
+    setBusy(true);
+    const r = replyFrom(body.data, accounts.data, false, t, navigator.language);
+    const html = `<div>${textToHtml(text.trim())}</div>${r.html ?? ""}`;
+    try {
+      const res = await api<{ id: number }>("/mail/send", {
+        body: { mail: { accountId: r.accountId, from: r.from, to: r.to, cc: r.cc, subject: r.subject, html, replyToId: r.replyToId, kind: "reply" }, undoSeconds: 10 },
+      });
+      setText("");
+      toast({
+        text: t("mail.sending"),
+        ms: 10000,
+        action: { label: t("mail.undo"), run: async () => { await api(`/mail/outbox/${res.id}/undo`, { method: "POST" }).catch(() => undefined); setText(text); } },
+      });
+      window.setTimeout(() => void invalidateMail(qc), 13000);
+    } catch (e) {
+      toast({ text: errorMessage(t, e), tone: "danger" });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="rounded-3xl border border-line bg-surface p-3 shadow-card">
+      <textarea
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+            e.preventDefault();
+            void send();
+          }
+        }}
+        rows={text.split("\n").length > 2 ? 6 : 2}
+        placeholder={t("mail.quickReplyPlaceholder", { name: last.fromName || last.from })}
+        className="w-full resize-none bg-transparent px-1.5 py-1 text-[15px] outline-none placeholder:text-subtle"
+      />
+      <div className="flex items-center justify-end gap-2">
+        <Button size="sm" variant="ghost" onClick={() => onOpenFull(text)}>
+          {t("mail.openFull")}
+        </Button>
+        <Button size="sm" variant="primary" loading={busy} disabled={!text.trim()} icon={<CornerUpLeft className="size-3.5" />} onClick={() => void send()}>
+          {t("mail.send")}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+export function Reader({ id, onBack, onDone }: { id: number; onBack?: () => void; onDone: () => void }) {
+  const { t, locale } = useT();
+  const qc = useQueryClient();
+  const thread = useThread(id);
+  const accounts = useAccounts();
+  const overview = useOverview();
+  const act = useActionWithUndo();
+  const menu = useMenu();
+  const [open, setOpen] = useState<Set<number>>(new Set());
+  const list = thread.data?.messages ?? [];
+  const last = list[list.length - 1];
+  const clicked = list.find((m) => m.id === id) ?? last;
+  const scroller = useRef<HTMLDivElement>(null);
+
+  // Open the newest mail and every unread one.
+  useEffect(() => {
+    if (!list.length) return;
+    setOpen(new Set([list[list.length - 1].id, id, ...list.filter((m) => !m.seen).map((m) => m.id)]));
+    scroller.current?.scrollTo({ top: 0 });
+  }, [thread.data?.thread, id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const ids = useMemo(() => list.filter((m) => !["sent", "drafts"].includes(m.role) || list.length === 1).map((m) => m.id), [list]);
+  const allIds = ids.length ? ids : list.map((m) => m.id);
+
+  const reply = (b: MessageBody, kind: "reply" | "all" | "forward") => {
+    if (!accounts.data) return;
+    openCompose(kind === "forward" ? forwardFrom(b, accounts.data, t, locale) : replyFrom(b, accounts.data, kind === "all", t, locale));
+  };
+
+  const done = (fn: () => Promise<void>) => async () => {
+    onDone();
+    await fn();
+  };
+
+  if (thread.isLoading) {
+    return (
+      <div className="flex h-full items-center justify-center">
+        <Spinner />
+      </div>
+    );
+  }
+  if (!clicked) {
+    return (
+      <div className="flex h-full flex-col items-center justify-center gap-3 p-8 text-center text-muted">
+        <Mail className="size-10 opacity-40" />
+        <p>{thread.isError ? errorMessage(t, thread.error) : t("mail.notFound")}</p>
+        {onBack && <Button onClick={onBack}>{t("common.back")}</Button>}
+      </div>
+    );
+  }
+
+  const account = accounts.data?.find((a) => a.id === clicked.accountId);
+  const folders = overview.data?.folders.filter((f) => f.accountId === clicked.accountId && f.selectable && !["all", "flagged", "important"].includes(f.role) && f.id !== clicked.folderId) ?? [];
+  const anyUnread = list.some((m) => !m.seen);
+  const flagged = list.some((m) => m.flagged);
+  const inTrash = clicked.role === "trash";
+  const inJunk = clicked.role === "junk";
+  const muted = !!thread.data?.muted;
+
+  const more: MenuItem[] = [
+    { label: flagged ? t("mail.unflag") : t("mail.flag"), icon: <Star />, onClick: () => void act(allIds, flagged ? "unflag" : "flag", flagged ? t("mail.done.unflagged") : t("mail.done.flagged")) },
+    {
+      label: t("mail.moveTo"),
+      icon: <FolderInput />,
+      items: folders.map((f) => ({ label: folderName(f, t), onClick: done(() => act(allIds, "move", t("mail.done.moved"), f.id)) })),
+      disabled: !folders.length,
+    },
+    inJunk
+      ? { label: t("mail.notSpam"), icon: <ShieldAlert />, onClick: done(() => act(allIds, "notSpam", t("mail.done.notSpam"))) }
+      : { label: t("mail.spam"), icon: <ShieldAlert />, onClick: done(() => act(allIds, "spam", t("mail.done.spam"))) },
+    { label: muted ? t("mail.unmute") : t("mail.mute"), icon: muted ? <Bell /> : <BellOff />, onClick: () => void act(allIds, muted ? "unmute" : "mute", muted ? t("mail.done.unmuted") : t("mail.done.muted")) },
+    {
+      label: clicked.vip ? t("mail.vipRemove") : t("mail.vipAdd"),
+      icon: <Star />,
+      separator: true,
+      onClick: async () => {
+        await api("/mail/contacts", { method: "PATCH", body: { address: clicked.from, name: clicked.fromName, vip: !clicked.vip } });
+        void invalidateMail(qc);
+        toast({ text: clicked.vip ? t("mail.done.vipRemoved") : t("mail.done.vipAdded") });
+      },
+    },
+    {
+      label: t("mail.block"),
+      icon: <UserX />,
+      danger: true,
+      onClick: async () => {
+        if (!window.confirm(t("mail.blockConfirm", { who: clicked.from }))) return;
+        onDone();
+        await api("/mail/contacts", { method: "PATCH", body: { address: clicked.from, name: clicked.fromName, blocked: true } });
+        toast({ text: t("mail.done.blocked") });
+        void invalidateMail(qc);
+      },
+    },
+    ...(clicked.list
+      ? [
+          {
+            label: t("mail.unsubscribe"),
+            icon: <MailX />,
+            onClick: async () => {
+              try {
+                const r = await api<{ ok: boolean; url?: string }>(`/mail/messages/${clicked.id}/unsubscribe`, { method: "POST" });
+                if (r.url) window.open(r.url, "_blank", "noopener");
+                toast({ text: r.ok ? t("mail.done.unsubscribed") : t("mail.unsubscribeOpened") });
+              } catch (e) {
+                toast({ text: errorMessage(t, e), tone: "danger" });
+              }
+            },
+          } as MenuItem,
+        ]
+      : []),
+    { label: t("mail.print"), icon: <Printer />, separator: true, onClick: () => window.print() },
+    { label: t("mail.source"), icon: <Code2 />, onClick: () => window.open(`/api/mail/messages/${clicked.id}/source`, "_blank") },
+  ];
+
+  const toolbarBtn = (icon: React.ReactNode, label: string, onClick: (e: React.MouseEvent<HTMLButtonElement>) => void, cls?: string, showLabel = true) => (
+    <button onClick={onClick} title={label} className={cn("inline-flex items-center gap-1.5 rounded-xl px-2.5 py-2 text-[13.5px] font-semibold text-muted hover:bg-surface-2 hover:text-fg", cls)}>
+      {icon}
+      {showLabel && <span className="whitespace-nowrap max-xl:hidden">{label}</span>}
+    </button>
+  );
+
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="flex shrink-0 items-center gap-0.5 border-b border-line px-2 py-1.5 md:px-3">
+        {onBack && (
+          <button onClick={onBack} className="-ml-1 flex items-center rounded-xl py-2 pr-2 text-[15px] font-semibold text-accent">
+            <ChevronLeft className="size-5" />
+            {t("common.back")}
+          </button>
+        )}
+        <div className="flex-1" />
+        {inTrash
+          ? toolbarBtn(<Undo2 className="size-[18px]" />, t("mail.restore"), done(() => act(allIds, "inbox", t("mail.done.restored"))))
+          : toolbarBtn(<Archive className="size-[18px]" />, t("mail.archive"), done(() => act(allIds, "archive", t("mail.done.archived"))))}
+        {toolbarBtn(<Trash2 className="size-[18px]" />, inTrash ? t("mail.deleteForever") : t("mail.delete"), done(async () => {
+          if (inTrash && !window.confirm(t("mail.deleteForeverConfirm"))) return;
+          await act(allIds, inTrash ? "purge" : "delete", inTrash ? t("mail.done.deletedForever") : t("mail.done.deleted"));
+        }), "hover:text-danger")}
+        {toolbarBtn(anyUnread ? <MailOpen className="size-[18px]" /> : <Mail className="size-[18px]" />, anyUnread ? t("mail.markRead") : t("mail.markUnread"), () =>
+          void act(list.map((m) => m.id), anyUnread ? "seen" : "unseen", anyUnread ? t("mail.done.read") : t("mail.done.unread")),
+        undefined, false)}
+        {toolbarBtn(<MoreHorizontal className="size-[18px]" />, t("common.more"), (e) => menu.openAt(e.currentTarget, more), undefined, false)}
+      </div>
+      <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto px-3 py-4 md:px-6 md:py-6">
+        <div className="mx-auto max-w-[860px] space-y-3">
+          <div className="mb-4 px-1">
+            <h1 className="font-display text-[22px] leading-tight font-extrabold tracking-tight md:text-[26px]">{clicked.subject || t("mail.noSubject")}</h1>
+            <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[12.5px] text-subtle">
+              {account && (
+                <span className="inline-flex items-center gap-1.5 font-semibold">
+                  <span className="size-2 rounded-full" style={{ background: account.color }} />
+                  {account.label || account.email}
+                </span>
+              )}
+              {list.length > 1 && <span>· {t("mail.inThread", { n: list.length })}</span>}
+              {muted && (
+                <span className="inline-flex items-center gap-1">
+                  · <BellOff className="size-3" /> {t("mail.muted")}
+                </span>
+              )}
+            </div>
+          </div>
+          {list.map((m) => (
+            <MessageCard
+              key={m.id}
+              summary={m}
+              expanded={open.has(m.id)}
+              onToggle={() => setOpen((o) => {
+                const n = new Set(o);
+                if (n.has(m.id)) n.delete(m.id);
+                else n.add(m.id);
+                return n;
+              })}
+              onReply={reply}
+            />
+          ))}
+          {last && last.role !== "drafts" && accounts.data && (
+            <QuickReply
+              last={list.filter((m) => m.role !== "sent").at(-1) ?? last}
+              onOpenFull={async (text) => {
+                const target = list.filter((m) => m.role !== "sent").at(-1) ?? last;
+                const b = await api<MessageBody>(`/mail/messages/${target.id}`);
+                const r = replyFrom(b, accounts.data!, false, t, locale);
+                openCompose({ ...r, html: `<div>${textToHtml(text)}</div>${r.html ?? signatureHtml(account)}` });
+              }}
+            />
+          )}
+        </div>
+      </div>
+      {menu.node}
+    </div>
+  );
+}
