@@ -134,9 +134,9 @@ export type Action = "seen" | "unseen" | "flag" | "unflag" | "archive" | "delete
 const AREA_KEY = "photon.area";
 const areaListeners = new Set<() => void>();
 function readArea(): AreaFilter {
+  // The Privat/Arbeit switch is gone from the app (2026-12): everything shows together.
   try {
-    const v = localStorage.getItem(AREA_KEY);
-    if (v === "private" || v === "work" || v === "all") return v;
+    localStorage.removeItem(AREA_KEY);
   } catch {
     /* ignore */
   }
@@ -284,6 +284,7 @@ export function useMailEvents(onNew?: (mails: { id: number; fromName: string; fr
       es.addEventListener("account", refresh);
       es.addEventListener("sent", refresh);
       es.addEventListener("sendError", refresh);
+      es.addEventListener("dav", () => void qc.invalidateQueries({ queryKey: ["dav"] }));
       es.addEventListener("new", (e) => {
         refresh();
         try {

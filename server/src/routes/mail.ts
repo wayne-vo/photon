@@ -13,6 +13,7 @@ import * as disposable from "../mail/disposable.js";
 import * as push from "../mail/push.js";
 import { fetchImage, oneClickUnsubscribe, prepareHtml } from "../mail/html.js";
 import { htmlToText } from "../mail/text.js";
+import { searchAddresses } from "./dav.js";
 
 // ---------- helpers ----------
 const area = z.enum(["private", "work"]);
@@ -869,13 +870,15 @@ export const mailRoutes = new Hono<AppEnv>()
     const user = c.get("user");
     const q = (c.req.query("q") || "").trim().toLowerCase();
     if (!q) return c.json(all("SELECT address, name, vip, blocked, images FROM contacts WHERE user_id = ? AND (vip = 1 OR blocked = 1) ORDER BY name", user.id));
-    return c.json(
-      all(
-        `SELECT address, name, vip FROM contacts WHERE user_id = ? AND blocked = 0 AND (address LIKE ? OR lower(name) LIKE ? OR lower(name) LIKE ?)
-         ORDER BY vip DESC, from_me * 3 + to_me DESC, last_at DESC LIMIT 8`,
-        user.id, q + "%", q + "%", "% " + q + "%",
-      ),
+    const seen = all<{ address: string; name: string; vip: number }>(
+      `SELECT address, name, vip FROM contacts WHERE user_id = ? AND blocked = 0 AND (address LIKE ? OR lower(name) LIKE ? OR lower(name) LIKE ?)
+       ORDER BY vip DESC, from_me * 3 + to_me DESC, last_at DESC LIMIT 8`,
+      user.id, q + "%", q + "%", "% " + q + "%",
     );
+    // Address book entries (CardDAV) come first when they match; then people from mails.
+    const book = searchAddresses(user.id, q, 6);
+    const out = [...book, ...seen.filter((s) => !book.some((b) => b.address === s.address))];
+    return c.json(out.slice(0, 8));
   })
   .patch("/contacts", async (c) => {
     const user = c.get("user");

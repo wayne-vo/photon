@@ -6,7 +6,7 @@ import {
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { errorMessage, useT, type MessageKey } from "@/lib/i18n";
-import { boxPath, invalidateMail, setArea, type MessageBody, useAccounts, useArea, useMessageList, useOverview, type MessageSummary } from "@/lib/mail";
+import { boxPath, invalidateMail, type MessageBody, useAccounts, useMessageList, useOverview, type MessageSummary } from "@/lib/mail";
 import { openCompose, draftFrom, forwardFrom, replyFrom } from "@/lib/compose";
 import { usePref } from "@/lib/prefs";
 import { contextMenu, useMenu } from "@/components/Menu";
@@ -15,7 +15,7 @@ import { copyText } from "@/components/Menu";
 import { Button, Spinner, cn } from "@/components/ui";
 import { MailboxNav, folderName } from "@/components/mail/MailboxNav";
 import { LoadMore, MessageRow } from "@/components/mail/MessageList";
-import { Reader, useActionWithUndo } from "@/components/mail/Reader";
+import { personExtras, Reader, useActionWithUndo } from "@/components/mail/Reader";
 import { NewFolderDialog } from "@/components/mail/FolderDialog";
 
 const BOX_TITLE: Record<string, MessageKey> = {
@@ -115,27 +115,6 @@ function EmptyMailboxes() {
           {t("mailboxes.add")}
         </Button>
       </Link>
-    </div>
-  );
-}
-
-/** The chosen area (Privat/Arbeit) has no mailbox yet: say so, with a way out. */
-function AreaEmpty() {
-  const { t } = useT();
-  const area = useArea();
-  return (
-    <div className="flex flex-col items-center gap-3 px-6 py-14 text-center">
-      <Inbox className="size-10 text-subtle opacity-50" />
-      <h2 className="text-[16px] font-bold">{t("area.emptyTitle", { area: t(area === "work" ? "mail.area.work" : "mail.area.private") })}</h2>
-      <p className="max-w-xs text-[13.5px] text-muted">{t("area.emptyText")}</p>
-      <div className="mt-1 flex flex-wrap justify-center gap-2">
-        <Button variant="primary" size="sm" onClick={() => setArea("all")}>
-          {t("area.showAll")}
-        </Button>
-        <Link to="/settings/mailboxes?add=1">
-          <Button size="sm">{t("mailboxes.add")}</Button>
-        </Link>
-      </div>
     </div>
   );
 }
@@ -253,6 +232,7 @@ function ListPane({ box, activeId, onOpen, onMenu }: { box: string; activeId: nu
         : [
             { label: t("menu.mailsFrom"), icon: <UserSearch />, separator: true, onClick: () => setQ(m.from) },
             { label: t("common.copyAddress"), icon: <Copy />, onClick: () => void copyText(m.from, () => toast({ text: t("common.copied") })) },
+            ...personExtras({ name: m.fromName, address: m.from }),
           ]),
       { label: t("mail.select"), icon: <CheckSquare />, separator: true, onClick: () => toggle(m.id, false) },
     ]);
@@ -364,9 +344,7 @@ function ListPane({ box, activeId, onOpen, onMenu }: { box: string; activeId: nu
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto border-t border-line bg-surface pb-28 md:pb-4">
-        {overview.data && overview.data.accounts.length === 0 ? (
-          <AreaEmpty />
-        ) : box === "outbox" ? (
+        {box === "outbox" ? (
           <Outbox />
         ) : list.isLoading ? (
           <div className="flex justify-center py-16">

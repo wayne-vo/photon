@@ -232,6 +232,76 @@ const migrations: string[] = [
     created_at INTEGER NOT NULL
   );
   `,
+  // 3: contacts and calendars (CardDAV/CalDAV: Nextcloud, iCloud, any DAV server)
+  `
+  CREATE TABLE dav_sources (
+    id INTEGER PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    label TEXT NOT NULL DEFAULT '',
+    username TEXT NOT NULL DEFAULT '',
+    secret_enc TEXT NOT NULL DEFAULT '',
+    account_id INTEGER REFERENCES accounts(id) ON DELETE CASCADE,
+    carddav_url TEXT NOT NULL DEFAULT '',
+    caldav_url TEXT NOT NULL DEFAULT '',
+    contacts INTEGER NOT NULL DEFAULT 1,
+    calendars INTEGER NOT NULL DEFAULT 1,
+    area TEXT NOT NULL DEFAULT 'private',
+    state TEXT NOT NULL DEFAULT '',
+    error TEXT NOT NULL DEFAULT '',
+    synced_at INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX dav_sources_user ON dav_sources(user_id);
+  CREATE TABLE dav_collections (
+    id INTEGER PRIMARY KEY,
+    source_id INTEGER NOT NULL REFERENCES dav_sources(id) ON DELETE CASCADE,
+    type TEXT NOT NULL,
+    url TEXT NOT NULL,
+    name TEXT NOT NULL DEFAULT '',
+    color TEXT NOT NULL DEFAULT '',
+    enabled INTEGER NOT NULL DEFAULT 1,
+    read_only INTEGER NOT NULL DEFAULT 0,
+    ctag TEXT NOT NULL DEFAULT '',
+    components TEXT NOT NULL DEFAULT '',
+    position INTEGER NOT NULL DEFAULT 0,
+    UNIQUE (source_id, url)
+  );
+  CREATE TABLE dav_contacts (
+    id INTEGER PRIMARY KEY,
+    collection_id INTEGER NOT NULL REFERENCES dav_collections(id) ON DELETE CASCADE,
+    href TEXT NOT NULL,
+    etag TEXT NOT NULL DEFAULT '',
+    uid TEXT NOT NULL DEFAULT '',
+    data TEXT NOT NULL,
+    name TEXT NOT NULL DEFAULT '',
+    sort TEXT NOT NULL DEFAULT '',
+    org TEXT NOT NULL DEFAULT '',
+    emails TEXT NOT NULL DEFAULT '[]',
+    phones TEXT NOT NULL DEFAULT '[]',
+    birthday TEXT NOT NULL DEFAULT '',
+    has_photo INTEGER NOT NULL DEFAULT 0,
+    UNIQUE (collection_id, href)
+  );
+  CREATE INDEX dav_contacts_sort ON dav_contacts(collection_id, sort);
+  CREATE TABLE dav_events (
+    id INTEGER PRIMARY KEY,
+    collection_id INTEGER NOT NULL REFERENCES dav_collections(id) ON DELETE CASCADE,
+    href TEXT NOT NULL,
+    etag TEXT NOT NULL DEFAULT '',
+    uid TEXT NOT NULL DEFAULT '',
+    data TEXT NOT NULL,
+    summary TEXT NOT NULL DEFAULT '',
+    location TEXT NOT NULL DEFAULT '',
+    start INTEGER NOT NULL DEFAULT 0,
+    "end" INTEGER NOT NULL DEFAULT 0,
+    all_day INTEGER NOT NULL DEFAULT 0,
+    recurring INTEGER NOT NULL DEFAULT 0,
+    rec_end INTEGER NOT NULL DEFAULT 0,
+    UNIQUE (collection_id, href)
+  );
+  CREATE INDEX dav_events_range ON dav_events(collection_id, start);
+  `,
 ];
 
 function migrate() {
