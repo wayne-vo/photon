@@ -507,6 +507,29 @@ export function recount(folderId: number) {
   run("UPDATE folders SET unread = (SELECT count(*) FROM messages WHERE folder_id = ? AND seen = 0) WHERE id = ?", folderId, folderId);
 }
 
+/**
+ * Mails being moved or deleted: gone from the database at once, but still on the IMAP server until their
+ * queued job has run. A sync of the folder in between (an earlier move, IDLE, the timer) must not bring
+ * them back – that's what made quickly deleted mails reappear.
+ */
+const leaving = new Map<number, Map<number, number>>();
+function markLeaving(folderId: number, uids: number[]) {
+  const m = leaving.get(folderId) ?? new Map<number, number>();
+  for (const u of uids) m.set(u, (m.get(u) ?? 0) + 1);
+  leaving.set(folderId, m);
+}
+function doneLeaving(folderId: number, uids: number[]) {
+  const m = leaving.get(folderId);
+  if (!m) return;
+  for (const u of uids) {
+    const n = (m.get(u) ?? 1) - 1;
+    if (n > 0) m.set(u, n);
+    else m.delete(u);
+  }
+  if (!m.size) leaving.delete(folderId);
+}
+const isLeaving = (folderId: number, uid: number) => !!leaving.get(folderId)?.has(uid);
+
 async function syncMessages(v: Connection, c: ImapFlow, folderId: number, { first = false, older = false } = {}) {
   const folder = one<FolderRow>("SELECT * FROM folders WHERE id = ?", folderId);
   if (!folder || !folder.selectable || VIEWS.includes(folder.role)) return;
@@ -560,7 +583,7 @@ async function syncMessages(v: Connection, c: ImapFlow, folderId: number, { firs
         }
         for (const id of gone) run("DELETE FROM messages WHERE id = ?", id);
       });
-      const higher = [...present.keys()].filter((u) => u > (st.max ?? 0));
+      const higher = [...present.keys()].filter((u) => u > (st.max ?? 0) && !isLeaving(folder.id, u));
       if (higher.length) range = higher.join(",");
     }
     if (range) {
@@ -570,6 +593,7 @@ async function syncMessages(v: Connection, c: ImapFlow, folderId: number, { firs
       const previews = await fetchPreviews(c, raw);
       tx(() => {
         for (const m of raw) {
+          if (isLeaving(folder.id, m.uid)) continue;
           const n = store(v, folder, m, previews.get(m.uid) || "", own);
           if (n && !first && !older) fresh.push(n);
         }
@@ -767,12 +791,14 @@ export async function move(userId: string, ids: number[], target: number | strin
     if (!to) throw new MailError("target_folder_missing", 400);
     if (to.id === g.folder) continue;
     const c = conn(g.account);
+    markLeaving(g.folder, g.uids);
     tx(() => {
       for (const id of g.ids) run("DELETE FROM messages WHERE id = ?", id);
     });
     recount(g.folder);
     emit({ type: "messages", userId, accountId: g.account, folderId: g.folder });
     const dest = to;
+    // The marks go when the job is over – also when it never ran (connection gone): then the next sync shows them again.
     await c.enqueue(async (x) => {
       const lock = await x.getMailboxLock(g.path);
       try {
@@ -784,7 +810,7 @@ export async function move(userId: string, ids: number[], target: number | strin
       }
       if (!VIEWS.includes(dest.role)) await syncMessages(c, x, dest.id, {});
       await syncMessages(c, x, g.folder, {});
-    });
+    }).finally(() => doneLeaving(g.folder, g.uids));
   }
   return records;
 }
@@ -829,6 +855,7 @@ export async function remove(userId: string, ids: number[], { permanent = false 
       continue;
     }
     const c = conn(g.account);
+    markLeaving(g.folder, g.uids);
     tx(() => {
       for (const id of g.ids) run("DELETE FROM messages WHERE id = ?", id);
     });
@@ -840,7 +867,7 @@ export async function remove(userId: string, ids: number[], { permanent = false 
       } finally {
         lock.release();
       }
-    });
+    }).finally(() => doneLeaving(g.folder, g.uids));
     emit({ type: "messages", userId, accountId: g.account, folderId: g.folder });
   }
   return records;
