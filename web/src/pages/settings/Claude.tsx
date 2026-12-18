@@ -28,6 +28,7 @@ const FEATURE_KEY: Record<string, MessageKey> = {
   assistant: "ai.feature.assistant",
   rules: "ai.feature.rules",
   test: "ai.feature.test",
+  paperless: "ai.feature.paperless",
 };
 
 export function ClaudeSettingsPage() {

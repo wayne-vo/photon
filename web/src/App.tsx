@@ -20,6 +20,7 @@ const TodayPage = lazy(() => import("@/pages/today/TodayPage").then((m) => ({ de
 const NewslettersPage = lazy(() => import("@/pages/mail/NewslettersPage").then((m) => ({ default: m.NewslettersPage })));
 const RulesPage = lazy(() => import("@/pages/settings/Rules").then((m) => ({ default: m.RulesPage })));
 const DavPage = lazy(() => import("@/pages/settings/Dav").then((m) => ({ default: m.DavPage })));
+const FilesPage = lazy(() => import("@/pages/settings/Files").then((m) => ({ default: m.FilesPage })));
 const ClaudePage = lazy(() => import("@/pages/claude/ClaudePage").then((m) => ({ default: m.ClaudePage })));
 const ClaudeSettingsPage = lazy(() => import("@/pages/settings/Claude").then((m) => ({ default: m.ClaudeSettingsPage })));
 const UsersPage = lazy(() => import("@/pages/settings/Admin").then((m) => ({ default: m.UsersPage })));
@@ -80,6 +81,7 @@ export function App() {
               <Route path="mailboxes" element={<MailboxesPage />} />
               <Route path="mail" element={<MailPrefsPage />} />
               <Route path="dav" element={<DavPage />} />
+              <Route path="files" element={<FilesPage />} />
               <Route path="rules" element={<RulesPage />} />
               <Route path="claude" element={<ClaudeSettingsPage />} />
               <Route path="security" element={<SecurityPage />} />

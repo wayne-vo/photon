@@ -1,7 +1,9 @@
 // Nextcloud files (WebDAV + sharing API): browse folders, attach a file, send a share link, store mails and attachments.
-// Uses the Nextcloud source from "Contacts & calendars" (its app password), so nothing extra is set up.
-import { one } from "../db.js";
-import { credentials, DavError, type SourceRow } from "./sync.js";
+// Uses a Nextcloud source from "Contacts & calendars" (its app password) – also one added as a generic DAV server
+// with a …/remote.php/dav link, or one added for files only.
+import { all, one } from "../db.js";
+import { encrypt } from "../crypto.js";
+import { credentials, DavError, nextcloudUrl, type SourceRow } from "./sync.js";
 
 export interface Entry {
   name: string;
@@ -14,18 +16,31 @@ export interface Entry {
 
 const roots = new Map<number, string>();
 
+/** Which sources can serve files: Nextcloud, or any DAV source whose link points into a Nextcloud. */
+export const CAPABLE = "(kind = 'nextcloud' OR carddav_url LIKE '%/remote.php/%' OR caldav_url LIKE '%/remote.php/%')";
+export const capable = (s: Pick<SourceRow, "kind" | "carddav_url" | "caldav_url">) =>
+  s.kind === "nextcloud" || /\/remote\.php\//.test(s.carddav_url) || /\/remote\.php\//.test(s.caldav_url);
+
+/** The user's Nextcloud sources switched on for files. */
+export function sources(userId: string) {
+  return all<{ id: number; label: string }>(`SELECT id, label FROM dav_sources WHERE user_id = ? AND files = 1 AND ${CAPABLE} ORDER BY created_at`, userId);
+}
+
 function source(userId: string, id: number) {
-  const s = one<SourceRow>("SELECT * FROM dav_sources WHERE id = ? AND user_id = ? AND kind = 'nextcloud'", id, userId);
+  const s = one<SourceRow>(`SELECT * FROM dav_sources WHERE id = ? AND user_id = ? AND ${CAPABLE}`, id, userId);
   if (!s) throw new DavError("not_found", 404);
   return s;
 }
+
+export const forgetRoot = (id: number) => roots.delete(id);
 
 function auth(s: SourceRow) {
   const c = credentials(s);
   return "Basic " + Buffer.from(`${c.username}:${c.password}`).toString("base64");
 }
 
-const base = (s: SourceRow) => s.carddav_url.replace(/\/remote\.php\/dav\/?$/, "");
+/** The Nextcloud itself ("https://cloud.example.com" or with a sub path), whatever DAV link the source has. */
+const base = (s: Pick<SourceRow, "carddav_url" | "caldav_url">) => (s.carddav_url || s.caldav_url).replace(/\/remote\.php\/(dav|webdav)(\/.*)?$/, "").replace(/\/+$/, "");
 
 async function req(s: SourceRow, method: string, url: string, init: { headers?: Record<string, string>; body?: BodyInit; timeout?: number } = {}) {
   let r: Response;
@@ -51,12 +66,19 @@ async function root(s: SourceRow) {
   });
   const xml = await r.text();
   const uid = /principals\/users\/([^/<]+)\/?</.exec(xml)?.[1];
-  if (!uid) throw new DavError("dav_failed", 502, "no principal");
+  if (!uid) throw new DavError("dav_failed", 502, "no principal (not a Nextcloud?)");
   const url = `${base(s)}/remote.php/dav/files/${uid}`;
   roots.set(s.id, url);
   return url;
 }
 
+const safeDecode = (v: string) => {
+  try {
+    return decodeURIComponent(v);
+  } catch {
+    return v;
+  }
+};
 const encPath = (p: string) => p.split("/").filter(Boolean).map(encodeURIComponent).join("/");
 const tag = (xml: string, name: string) => new RegExp(`<[a-z]*:?${name}[^>]*>([\\s\\S]*?)</[a-z]*:?${name}>`, "i").exec(xml)?.[1] ?? "";
 
@@ -69,10 +91,11 @@ export async function list(userId: string, sourceId: number, path: string): Prom
     body: '<?xml version="1.0"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/><d:getcontentlength/><d:getcontenttype/><d:getlastmodified/></d:prop></d:propfind>',
   });
   const xml = await r.text();
-  const rootPath = new URL(r0).pathname;
+  // Hrefs come percent-encoded; the root may hold an encoded user name (e-mail logins): compare decoded.
+  const rootPath = safeDecode(new URL(r0).pathname).replace(/\/+$/, "");
   const out: Entry[] = [];
   for (const resp of xml.split(/<[a-z]*:?response[\s>]/i).slice(1)) {
-    const href = decodeURIComponent(tag(resp, "href"));
+    const href = safeDecode(tag(resp, "href").replace(/^https?:\/\/[^/]+/i, ""));
     const rel = href.startsWith(rootPath) ? href.slice(rootPath.length).replace(/^\/+|\/+$/g, "") : href;
     if (rel === path.replace(/^\/+|\/+$/g, "")) continue; // the folder itself
     const dir = /<[a-z]*:?collection\s*\/>/i.test(tag(resp, "resourcetype"));
@@ -145,4 +168,24 @@ export async function share(userId: string, sourceId: number, path: string, days
   const url = j?.ocs?.data?.url;
   if (!url) throw new DavError("dav_failed", 502, "no share url");
   return url;
+}
+
+/** Checks that files can be reached with this source (settings → "Test"). */
+export async function check(userId: string, sourceId: number) {
+  const s = source(userId, sourceId);
+  forgetRoot(s.id);
+  const entries = await list(userId, sourceId, "");
+  return { ok: true, entries: entries.length, url: base(s) };
+}
+
+/** Checks a Nextcloud before it is stored for files only (no contacts, no calendars). */
+export async function probe(url: string, username: string, password: string) {
+  const dav = nextcloudUrl(url);
+  const fake = { id: -Date.now(), kind: "nextcloud", carddav_url: dav, caldav_url: dav, account_id: null, username, secret_enc: encrypt({ password }) } as unknown as SourceRow;
+  try {
+    await root(fake);
+  } finally {
+    roots.delete(fake.id);
+  }
+  return dav;
 }

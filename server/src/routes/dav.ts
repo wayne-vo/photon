@@ -6,6 +6,7 @@ import { all, one } from "../db.js";
 import type { AccountRow } from "../mail/credentials.js";
 import { readSecret } from "../mail/credentials.js";
 import * as dav from "../dav/sync.js";
+import * as files from "../dav/files.js";
 import { parseVCard, vcardPhoto } from "../dav/vcard.js";
 import { alarmMinutes, expand, parseEventObject, parseTodoObject } from "../dav/ical.js";
 
@@ -78,6 +79,8 @@ function publicSource(s: SourceView) {
     url: s.kind === "nextcloud" ? s.carddav_url.replace(/\/remote\.php\/dav$/, "") : s.carddav_url || s.caldav_url,
     contacts: !!s.contacts,
     calendars: !!s.calendars,
+    files: !!s.files && files.capable(s),
+    filesCapable: files.capable(s),
     area: s.area,
     state: s.state,
     error: s.error,
@@ -205,9 +208,18 @@ export const davRoutes = new Hono<AppEnv>()
         password: z.string().min(1).max(500),
         contacts: z.boolean().default(true),
         calendars: z.boolean().default(true),
+        files: z.boolean().default(true),
         area: area.default("private"),
       })
       .parse(await c.req.json());
+    // A Nextcloud just for files: no contacts, no calendars.
+    if (b.kind === "nextcloud" && !b.contacts && !b.calendars) {
+      if (!b.files || !b.url) throw new HTTPException(400, { message: "invalid" });
+      const url = await files.probe(b.url, b.username, b.password);
+      const id = dav.createSource(user.id, { kind: "nextcloud", label: b.label || "Nextcloud", username: b.username, password: b.password, carddav: url, caldav: url, contacts: false, calendars: false, files: true, area: b.area });
+      return c.json({ ...publicSource(mySource(user.id, id)), found: { books: 0, calendars: 0 } }, 201);
+    }
+    if (!b.contacts && !b.calendars) throw new HTTPException(400, { message: "invalid" });
     let carddav = "";
     let caldav = "";
     if (b.kind === "nextcloud") {
@@ -223,7 +235,7 @@ export const davRoutes = new Hono<AppEnv>()
     const password = b.kind === "icloud" ? b.password.replace(/\s+/g, "") : b.password;
     const found = await dav.test(b.kind, { username: b.username, password, carddav, caldav, contacts: b.contacts, calendars: b.calendars });
     const label = b.label || (b.kind === "nextcloud" ? "Nextcloud" : b.kind === "icloud" ? "iCloud" : new URL(carddav).hostname);
-    const id = dav.createSource(user.id, { kind: b.kind, label, username: b.username, password, carddav, caldav, contacts: b.contacts, calendars: b.calendars, area: b.area });
+    const id = dav.createSource(user.id, { kind: b.kind, label, username: b.username, password, carddav, caldav, contacts: b.contacts, calendars: b.calendars, files: b.files, area: b.area });
     return c.json({ ...publicSource(mySource(user.id, id)), found }, 201);
   })
 
@@ -260,15 +272,18 @@ export const davRoutes = new Hono<AppEnv>()
         label: z.string().trim().max(60).optional(),
         contacts: z.boolean().optional(),
         calendars: z.boolean().optional(),
+        files: z.boolean().optional(),
         area: area.optional(),
         username: z.string().trim().min(1).max(320).optional(),
         password: z.string().min(1).max(500).optional(),
       })
       .parse(await c.req.json());
-    if (b.password && !s.account_id) {
+    if (b.password && !s.account_id && !s.contacts && !s.calendars) await files.probe(s.carddav_url, b.username ?? s.username, b.password);
+    else if (b.password && !s.account_id) {
       await dav.test(s.kind, { username: b.username ?? s.username, password: b.password, carddav: s.carddav_url, caldav: s.caldav_url, contacts: !!s.contacts, calendars: !!s.calendars });
     }
     dav.updateSource(s.id, s.account_id ? { ...b, password: undefined, username: undefined } : b);
+    if (b.password || b.username) files.forgetRoot(s.id);
     return c.json(publicSource(mySource(user.id, s.id)));
   })
 

@@ -17,6 +17,9 @@ Mails stay with your providers (IMAP). Photon keeps headers, previews and opened
   contacts editable without losing fields other apps stored; address book entries suggested when writing.
 - **Tasks, invitations, today:** CalDAV task lists (e.g. Nextcloud Tasks), invitations in mails answered straight into the
   calendar (with a reply to the organizer), mail → event/task, birthdays from the contacts, a "Today" overview as optional start page.
+- **Files and archive:** attach files from Nextcloud or insert share links, send big attachments as links, store mails
+  (PDF + attachments) in Nextcloud; send attachments or whole mails to Paperless-ngx (tags, correspondent, type – Claude
+  can fill them in) and attach archived Paperless documents to new mails.
 - **Rules, signatures, safety:** server-side mail rules, signatures per sender address with pictures, drag & drop onto folders,
   forgotten-attachment check, phishing hints (misleading links, faked company names).
 - **Right click everywhere:** sidebar, lists, mails, people, attachments, contacts and events have context menus (long press on touch).

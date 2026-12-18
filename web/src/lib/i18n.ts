@@ -3,11 +3,13 @@ import type { Locale } from "./api";
 import { mailDe, mailEn } from "./i18n-mail";
 import { extraDe, extraEn } from "./i18n-extra";
 import { aiDe, aiEn } from "./i18n-ai";
+import { servicesDe, servicesEn } from "./i18n-services";
 
 const de = {
   ...mailDe,
   ...extraDe,
   ...aiDe,
+  ...servicesDe,
   "app.name": "Photon",
   "app.tagline": "Alle Postfächer an einem Ort.",
 
@@ -205,6 +207,7 @@ const en: Record<MessageKey, string> = {
   ...mailEn,
   ...extraEn,
   ...aiEn,
+  ...servicesEn,
   "app.name": "Photon",
   "app.tagline": "All your mailboxes in one place.",
 
@@ -435,6 +438,8 @@ export function errorMessage(t: T, err: unknown) {
   const status = code === "bad_response" && e?.detail ? /HTTP \d{3}/.exec(e.detail)?.[0] : null;
   if (status) return `${msg} (${status})`;
   // Unexpected answers from Claude: show what came back, so the cause can be found.
+  // Connection problems with Nextcloud/Paperless: the detail tells what went wrong (HTTP status, DNS …).
+  if (code && /^(dav_failed|dav_unreachable|paperless_failed|paperless_unreachable|paperless_not_found)$/.test(code) && e?.detail) return `${msg} (${e.detail.replace(/\s+/g, " ").slice(0, 160)})`;
   if ((code === "ai_failed" || code === "ai_unreachable") && e?.detail) return `${msg} (${e.detail.replace(/\s+/g, " ").slice(0, 180)})`;
   return msg;
 }

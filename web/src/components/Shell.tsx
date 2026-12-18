@@ -17,6 +17,7 @@ import { flushOffline } from "@/lib/offlineOutbox";
 import { setPersonExtras } from "./mail/Reader";
 import { UserPlus } from "lucide-react";
 import type { ContactSummary } from "@/lib/dav";
+import { usePaperlessRequest } from "@/lib/paperless";
 import { cn } from "./ui";
 import { ErrorBoundary } from "./ErrorBoundary";
 
@@ -30,8 +31,20 @@ const mainNav: { to: string; key: MessageKey; icon: typeof Inbox; end?: boolean;
   { to: "/claude", key: "nav.claude", icon: Sparkles },
 ];
 
+const PaperlessHost = lazy(() => import("@/components/Paperless").then((m) => ({ default: m.PaperlessHost })));
 const EventDialog = lazy(() => import("@/pages/calendar/EventDialog").then((m) => ({ default: m.EventDialog })));
 const TaskDialog = lazy(() => import("@/pages/tasks/TaskDialog").then((m) => ({ default: m.TaskDialog })));
+
+/** "Send to Paperless": the dialog's code loads only when it is opened. */
+function PaperlessGate() {
+  const r = usePaperlessRequest();
+  if (!r) return null;
+  return (
+    <Suspense fallback={null}>
+      <PaperlessHost />
+    </Suspense>
+  );
+}
 
 /** Dialogs any page can open: new event / task (e.g. from a mail). */
 function DialogHost() {
@@ -372,6 +385,7 @@ export function Shell() {
       <Toaster />
       <MenuHost />
       <DialogHost />
+      <PaperlessGate />
       <SenderCardHost />
       <PromptHost />
     </div>
