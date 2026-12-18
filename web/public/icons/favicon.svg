@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <!-- Photon icon: a faceted envelope with a spark of light (the photon). Same flat facet style as Intersphere. -->
+  <rect width="512" height="512" rx="116" fill="#120B2E"/>
+  <polygon points="104.0,170.0 248.0,282.0 104.0,372.0" fill="#7C3AED" stroke="#7C3AED" stroke-width="1.5" stroke-linejoin="round"/>
+  <polygon points="392.0,170.0 392.0,372.0 248.0,282.0" fill="#6D28D9" stroke="#6D28D9" stroke-width="1.5" stroke-linejoin="round"/>
+  <polygon points="104.0,372.0 392.0,372.0 248.0,252.0" fill="#5B21B6" stroke="#5B21B6" stroke-width="1.5" stroke-linejoin="round"/>
+  <polygon points="104.0,170.0 392.0,170.0 248.0,282.0" fill="#C4B5FD" stroke="#C4B5FD" stroke-width="1.5" stroke-linejoin="round"/>
+  <polygon points="402.0,76.0 417.6,134.4 476.0,150.0 417.6,165.6 402.0,224.0 386.4,165.6 328.0,150.0 386.4,134.4" fill="#120B2E" stroke="#120B2E" stroke-width="18.0" stroke-linejoin="round"/>
+  <polygon points="402.0,82.0 414.0,138.0 470.0,150.0 414.0,162.0 402.0,218.0 390.0,162.0 334.0,150.0 390.0,138.0" fill="#5EEAD4"/>
+</svg>

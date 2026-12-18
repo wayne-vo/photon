@@ -1,0 +1,35 @@
+# Photon – notes for contributors and coding agents
+
+Self-hosted mail client as a web app (PWA) for several users, each with several mailboxes (IMAP/SMTP).
+One container: Hono API + static React app, SQLite in `/data`. The look and the account system come from
+Intersphere (wayne-vo/intersphere); the mail ideas come from Stephan Baartz's "Post" (MIT).
+
+## Layout
+- `server/` – Node 24 / TypeScript / Hono. Entry `src/index.ts`.
+  - `db.ts` – `node:sqlite`, append-only migrations (never edit an existing one, add a new entry).
+  - `totp.ts` / `twofactor.ts` – TOTP 2FA, recovery codes, login challenges; `cli.ts reset-2fa <user>` for lockouts.
+  - `passkeys.ts` – WebAuthn (Face ID / Touch ID / security keys) via @simplewebauthn; relying party from `PUBLIC_URL`.
+  - `auth.ts` – cookie sessions (hashed tokens), `requireUser` / `requireAdmin`, CSRF via mandatory `x-photon: 1` header on non-GET requests.
+  - `routes/` – `auth`, `me`, `admin` (users), `avatars`.
+  - Avatars live in their own table (`avatars`), `users.avatar_version` busts caches; `/api/avatars/:id?v=`.
+- `web/` – React 19 + Vite + Tailwind 4 + TanStack Query + react-router 7.
+  - Design tokens are CSS variables in `src/index.css` (light default, `.dark` override). Use `bg-surface`, `text-muted`, `border-line`, `text-accent` etc. – no hard-coded colours. Accent violet + teal, same as Intersphere.
+  - All UI strings go through `useT()` (`src/lib/i18n.ts`); add keys to both `de` and `en` (typecheck enforces this).
+  - Mobile: tab bar docked to the bottom. `md+` (≥ 740 px, iPad counts as desktop): sidebar (icon-only until `lg`).
+  - Pages are lazy-loaded in `App.tsx`. Errors inside a page must never blank the whole app: pages render inside `ErrorBoundary` (Shell). Stale lazy chunks after an update trigger one automatic reload.
+  - iOS: keep `apple-mobile-web-app-status-bar-style` = `default` and the opaque `#status-strip` (see index.css) – it stops the iOS 26/27 blur over the top of installed web apps.
+
+## Fixed keys
+- The encryption salt in `crypto.ts` (`photon:enc:`) must never change: stored mailbox passwords depend on it.
+
+## App icon
+- Faceted envelope (violet) with a teal spark on #120B2E. Sources: `web/public/icons/favicon.svg` (rounded, also the in-app logo) and `maskable.svg` (full bleed, motif inside the 80 % safe zone). PNGs: `rsvg-convert -w 512 favicon.svg -o icon-512.png`, `-w 192 … icon-192.png`, `-w 512 maskable.svg -o icon-maskable-512.png`, `-w 180 maskable.svg -o apple-touch-icon.png`. No SVG masks (Safari renders them blurry). When the icon changes, rename the `ASSETS` cache in `sw.js`.
+
+## Conventions
+- Mailbox credentials are per user, encrypted with `PHOTON_SECRET` (`crypto.ts`). Never return them to the client.
+- No personal addresses or hosts in the repo – everything is configured in the app (anyone can self-host it).
+- Check: `npm run typecheck && npm run build`.
+
+## Workflow
+- Work on a branch, open a PR, and merge it directly (squash) – the owner wants PRs merged without asking.
+- Pushing to `main` publishes `ghcr.io/wayne-vo/photon:latest` and `:sha-<7>` via GitHub Actions; servers pick it up with `deploy/auto-update.sh` (systemd timer, health check, automatic rollback).

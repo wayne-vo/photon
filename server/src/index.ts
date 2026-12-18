@@ -1,0 +1,80 @@
+import fs from "node:fs";
+import path from "node:path";
+import { serve } from "@hono/node-server";
+import { serveStatic } from "@hono/node-server/serve-static";
+import { Hono } from "hono";
+import { HTTPException } from "hono/http-exception";
+import { secureHeaders } from "hono/secure-headers";
+import { ZodError } from "zod";
+import { config } from "./config.js";
+import "./db.js";
+import { csrfGuard, loadSession, type AppEnv } from "./auth.js";
+import { authRoutes } from "./routes/auth.js";
+import { meRoutes } from "./routes/me.js";
+import { adminRoutes } from "./routes/admin.js";
+import { avatarRoutes } from "./routes/avatars.js";
+
+const app = new Hono<AppEnv>();
+
+app.use(
+  "*",
+  secureHeaders({
+    xFrameOptions: "SAMEORIGIN",
+    referrerPolicy: "same-origin",
+    crossOriginResourcePolicy: false,
+    crossOriginOpenerPolicy: false,
+  }),
+);
+
+const api = new Hono<AppEnv>()
+  .use(csrfGuard)
+  .use(loadSession)
+  .get("/health", (c) => c.json({ ok: true, version: config.version }))
+  .route("/auth", authRoutes)
+  .route("/me", meRoutes)
+  .route("/admin", adminRoutes)
+  .route("/avatars", avatarRoutes);
+
+api.notFound((c) => c.json({ error: "not_found" }, 404));
+
+app.route("/api", api);
+
+app.onError((err, c) => {
+  if (err instanceof HTTPException) return c.json({ error: err.message }, err.status);
+  if (err instanceof ZodError) {
+    return c.json({ error: "validation", issues: err.issues.map((i) => ({ path: i.path.join("."), message: i.message })) }, 400);
+  }
+  if (err instanceof SyntaxError) return c.json({ error: "invalid_json" }, 400);
+  console.error("[photon]", err);
+  return c.json({ error: "internal" }, 500);
+});
+
+// ---- Web app -------------------------------------------------------------
+const indexFile = path.join(config.webDir, "index.html");
+if (fs.existsSync(indexFile)) {
+  const rel = path.relative(process.cwd(), config.webDir) || ".";
+  app.use(
+    "/assets/*",
+    serveStatic({
+      root: rel,
+      onFound: (_p, c) => c.header("cache-control", "public, max-age=31536000, immutable"),
+    }),
+  );
+  // Missing build files must be a real 404, not the HTML fallback – otherwise an old
+  // tab that asks for a chunk from a previous version gets HTML and crashes.
+  app.get("/assets/*", (c) => c.text("Not found", 404));
+  app.use("*", serveStatic({ root: rel, onFound: (_p, c) => c.header("cache-control", "no-cache") }));
+  // SPA fallback.
+  app.get("*", (c) => {
+    c.header("cache-control", "no-cache");
+    return c.html(fs.readFileSync(indexFile, "utf8"));
+  });
+} else {
+  console.warn(`[photon] Web build not found at ${config.webDir} – serving API only.`);
+}
+
+// No overall request time limit (Node's default is 5 minutes): large uploads and downloads may take longer.
+serve({ fetch: app.fetch, port: config.port, hostname: config.host, serverOptions: { requestTimeout: 0 } }, (info) => {
+  console.log(`[photon] ${config.version} listening on http://${info.address}:${info.port}`);
+  if (!config.publicUrl) console.warn("[photon] PUBLIC_URL is not set. Set it to the address users open Photon at.");
+});
