@@ -17,6 +17,10 @@ import { searchAddresses } from "./dav.js";
 import * as rules from "../mail/rules.js";
 import * as dav from "../dav/sync.js";
 import { inviteForCalendar, inviteReply, parseInvite } from "../dav/ical.js";
+import * as files from "../dav/files.js";
+import { mailPdf } from "../mail/pdf.js";
+import { vcardPhoto } from "../dav/vcard.js";
+import dns from "node:dns/promises";
 
 // ---------- helpers ----------
 const area = z.enum(["private", "work"]);
@@ -290,6 +294,91 @@ async function inviteInfo(userId: string, m: MessageRow, atts: sync.Part[]) {
     savedEventId: saved?.id ?? null,
     savedCollectionId: saved?.collection_id ?? null,
   };
+}
+
+
+// ---------- unsubscribe ----------
+/** One-click (RFC 8058) or a mail to the list; else the page to open. null = no way to unsubscribe. */
+async function unsubscribe(userId: string, m: MessageRow): Promise<{ ok: boolean; url?: string } | null> {
+  let info: { u?: string; post?: string } = {};
+  try {
+    info = JSON.parse(m.list_info || "{}");
+  } catch {
+    /* none */
+  }
+  const links = (info.u || "").match(/<[^>]+>/g)?.map((x) => x.slice(1, -1).trim()) ?? [];
+  const https = links.find((l) => /^https:\/\//i.test(l));
+  const mailto = links.find((l) => /^mailto:/i.test(l));
+  if (https && /one-click/i.test(info.post || "")) {
+    if (await oneClickUnsubscribe(https).catch(() => false)) return { ok: true };
+  }
+  if (mailto) {
+    const u = new URL(mailto);
+    const to = decodeURIComponent(u.pathname);
+    const subject = u.searchParams.get("subject") || "unsubscribe";
+    send.enqueue(userId, { accountId: m.account_id, to: [{ address: to }], subject, text: u.searchParams.get("body") || "unsubscribe", kind: "new" }, now());
+    return { ok: true };
+  }
+  const page = https || links.find((l) => /^http:/i.test(l));
+  return page ? { ok: false, url: page } : null;
+}
+
+// ---------- sender pictures ----------
+const FREEMAIL = new Set([
+  "gmail.com", "googlemail.com", "icloud.com", "me.com", "mac.com", "outlook.com", "hotmail.com", "hotmail.de", "live.com", "live.de", "msn.com", "yahoo.com", "yahoo.de",
+  "gmx.de", "gmx.net", "gmx.at", "gmx.ch", "web.de", "t-online.de", "freenet.de", "posteo.de", "posteo.net", "mailbox.org", "aol.com", "aol.de", "proton.me", "protonmail.com",
+  "tutanota.com", "tuta.io", "arcor.de", "online.de", "1und1.de", "magenta.de", "vodafone.de", "ymail.com", "mail.de", "kabelmail.de",
+]);
+const pictureJobs = new Map<string, Promise<{ type: string; data: Buffer } | null>>();
+async function domainPicture(domain: string) {
+  const key = `d:${domain}`;
+  const cached = one<{ type: string; data: Uint8Array | null; fetched_at: number }>("SELECT type, data, fetched_at FROM sender_images WHERE key = ?", key);
+  if (cached && now() - cached.fetched_at < (cached.data ? 30 : 7) * 864e5) return cached.data ? { type: cached.type, data: Buffer.from(cached.data) } : null;
+  let job = pictureJobs.get(key);
+  if (!job) {
+    job = (async () => {
+      let found: { type: string; data: Buffer } | null = null;
+      // BIMI: the brand logo a sender publishes in DNS (SVG).
+      try {
+        const txt = (await dns.resolveTxt(`default._bimi.${domain}`)).map((r) => r.join("")).find((r) => /v=BIMI1/i.test(r));
+        const l = txt ? /l=(https:[^;\s]+)/i.exec(txt)?.[1] : null;
+        if (l) {
+          const r = await fetch(l, { signal: AbortSignal.timeout(8000) });
+          const b = Buffer.from(await r.arrayBuffer());
+          if (r.ok && b.length < 64 * 1024 && /<svg/i.test(b.toString("utf8", 0, 2000))) found = { type: "image/svg+xml", data: b };
+        }
+      } catch {
+        /* no BIMI */
+      }
+      // Else the site's own icon.
+      for (const u of [`https://${domain}/apple-touch-icon.png`, `https://www.${domain}/apple-touch-icon.png`, `https://${domain}/favicon.ico`, `https://www.${domain}/favicon.ico`]) {
+        if (found) break;
+        try {
+          const img = await fetchImage(u);
+          if (img.data.length > 100 && img.data.length < 512 * 1024) found = img;
+        } catch {
+          /* next */
+        }
+      }
+      run("INSERT OR REPLACE INTO sender_images (key, type, data, fetched_at) VALUES (?, ?, ?, ?)", key, found?.type ?? "", found?.data ?? null, now());
+      return found;
+    })().finally(() => pictureJobs.delete(key));
+    pictureJobs.set(key, job);
+  }
+  return job;
+}
+
+
+// ---------- PDF ----------
+const fileName = (s: string) => (s || "Mail").replace(/[\\/:*?"<>|\u0000-\u001f]+/g, "_").replace(/\s+/g, " ").trim().slice(0, 80) || "Mail";
+async function pdfOf(m: MessageRow) {
+  const b = await sync.body(m.id);
+  const people = (j: string) => (JSON.parse(j || "[]") as { name: string; address: string }[]).map((p) => (p.name ? `${p.name} <${p.address}>` : p.address)).join(", ");
+  const atts = (JSON.parse(b.attachments || "[]") as sync.Part[]).filter((a) => !a.inline).map((a) => a.name);
+  return mailPdf({
+    subject: m.subject, from: m.from_name ? `${m.from_name} <${m.from_addr}>` : m.from_addr, to: people(m.to_json), cc: people(m.cc_json), date: m.date,
+    text: b.text || (b.html ? htmlToText(b.html) : ""), attachments: atts,
+  });
 }
 
 // ---------- undo ----------
@@ -794,27 +883,9 @@ export const mailRoutes = new Hono<AppEnv>()
   .post("/messages/:id/unsubscribe", async (c) => {
     const user = c.get("user");
     const m = myMessage(user.id, Number(c.req.param("id")));
-    let info: { u?: string; post?: string } = {};
-    try {
-      info = JSON.parse(m.list_info || "{}");
-    } catch {
-      /* none */
-    }
-    const links = (info.u || "").match(/<[^>]+>/g)?.map((x) => x.slice(1, -1).trim()) ?? [];
-    const https = links.find((l) => /^https:\/\//i.test(l));
-    const mailto = links.find((l) => /^mailto:/i.test(l));
-    if (https && /one-click/i.test(info.post || "")) {
-      if (await oneClickUnsubscribe(https).catch(() => false)) return c.json({ ok: true });
-    }
-    if (mailto) {
-      const u = new URL(mailto);
-      const to = decodeURIComponent(u.pathname);
-      const subject = u.searchParams.get("subject") || "unsubscribe";
-      send.enqueue(user.id, { accountId: m.account_id, to: [{ address: to }], subject, text: u.searchParams.get("body") || "unsubscribe", kind: "new" }, now());
-      return c.json({ ok: true });
-    }
-    if (https || links.find((l) => /^http:/i.test(l))) return c.json({ ok: false, url: https || links.find((l) => /^http:/i.test(l)) });
-    throw new HTTPException(404, { message: "no_unsubscribe" });
+    const r = await unsubscribe(user.id, m);
+    if (r === null) throw new HTTPException(404, { message: "no_unsubscribe" });
+    return c.json(r);
   })
 
   .get("/messages/:id/parts/:part", async (c) => {
@@ -1016,6 +1087,128 @@ export const mailRoutes = new Hono<AppEnv>()
       }
     }
     return c.json({ ok: true });
+  })
+
+  /** The mail as a PDF file. */
+  .get("/messages/:id/pdf", async (c) => {
+    const user = c.get("user");
+    const m = myMessage(user.id, Number(c.req.param("id")));
+    const pdf = await pdfOf(m);
+    return c.body(new Uint8Array(pdf), 200, {
+      "content-type": "application/pdf",
+      // Header values are Latin-1 only: ASCII fallback plus the UTF-8 name (RFC 6266).
+      "content-disposition": `attachment; filename="${fileName(m.subject).replace(/[^\x20-\x7e]/g, "_").replace(/"/g, "")}.pdf"; filename*=UTF-8''${encodeURIComponent(fileName(m.subject))}.pdf`,
+    });
+  })
+
+  /** Store the mail (.eml / .pdf) and/or its attachments in a Nextcloud folder. */
+  .post("/messages/:id/cloud", async (c) => {
+    const user = c.get("user");
+    const m = myMessage(user.id, Number(c.req.param("id")));
+    const b = z
+      .object({ sourceId: z.number().int(), folder: z.string().max(1000).default(""), eml: z.boolean().default(false), pdf: z.boolean().default(true), attachments: z.boolean().default(true) })
+      .parse(await c.req.json());
+    const saved: string[] = [];
+    const stem = `${new Date(m.date).toISOString().slice(0, 10)} ${fileName(m.subject)}`;
+    if (b.pdf) saved.push(await files.put(user.id, b.sourceId, b.folder, `${stem}.pdf`, await pdfOf(m), "application/pdf"));
+    if (b.eml) saved.push(await files.put(user.id, b.sourceId, b.folder, `${stem}.eml`, await sync.source(m.id), "message/rfc822"));
+    if (b.attachments) {
+      const atts = (JSON.parse((await sync.body(m.id)).attachments || "[]") as sync.Part[]).filter((a) => !a.inline);
+      for (const a of atts) saved.push(await files.put(user.id, b.sourceId, b.folder, a.name, await sync.part(m.id, a.part), a.type));
+    }
+    return c.json({ ok: true, saved });
+  })
+
+  /** Sender card: who is this, how often do they write, are they a contact. */
+  .get("/sender", (c) => {
+    const user = c.get("user");
+    const address = (c.req.query("address") || "").trim().toLowerCase();
+    if (!address) throw new HTTPException(400, { message: "invalid" });
+    const stats = one<{ n: number; unread: number; first: number | null; last: number | null }>(
+      `SELECT count(*) AS n, sum(CASE WHEN m.seen = 0 THEN 1 ELSE 0 END) AS unread, min(m.date) AS first, max(m.date) AS last
+       FROM messages m JOIN accounts a ON a.id = m.account_id JOIN folders f ON f.id = m.folder_id WHERE a.user_id = ? AND lower(m.from_addr) = ? AND f.role NOT IN ('trash', 'junk')`,
+      user.id, address,
+    )!;
+    const sent = one<{ n: number }>(
+      `SELECT count(*) AS n FROM messages m JOIN accounts a ON a.id = m.account_id JOIN folders f ON f.id = m.folder_id WHERE a.user_id = ? AND f.role = 'sent' AND lower(m.to_json) LIKE ?`,
+      user.id, `%"${address.replace(/["%_]/g, "")}"%`,
+    )!;
+    const recent = all<{ id: number; subject: string; date: number }>(
+      `SELECT m.id, m.subject, m.date FROM messages m JOIN accounts a ON a.id = m.account_id JOIN folders f ON f.id = m.folder_id
+       WHERE a.user_id = ? AND lower(m.from_addr) = ? AND f.role NOT IN ('trash', 'junk') ORDER BY m.date DESC LIMIT 5`,
+      user.id, address,
+    );
+    const ct = one<{ vip: number; blocked: number; name: string }>("SELECT vip, blocked, name FROM contacts WHERE user_id = ? AND address = ?", user.id, address);
+    return c.json({ address, name: ct?.name ?? "", vip: !!ct?.vip, blocked: !!ct?.blocked, received: stats.n, unread: stats.unread ?? 0, first: stats.first, last: stats.last, sent: sent.n, recent });
+  })
+
+  /** Picture for a sender: contact photo, else the company's BIMI logo or site icon (not for freemail domains). */
+  .get("/avatar", async (c) => {
+    const user = c.get("user");
+    const address = (c.req.query("address") || "").trim().toLowerCase();
+    const headers = { "cache-control": "private, max-age=86400", "x-content-type-options": "nosniff", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox" };
+    const contact = one<{ data: string }>(
+      `SELECT k.data FROM dav_contacts k JOIN dav_collections col ON col.id = k.collection_id JOIN dav_sources s ON s.id = col.source_id
+       WHERE s.user_id = ? AND col.enabled = 1 AND k.has_photo = 1 AND lower(k.emails) LIKE ? LIMIT 1`,
+      user.id, `%"${address.replace(/["%_]/g, "")}"%`,
+    );
+    const photo = contact ? vcardPhoto(contact.data) : null;
+    if (photo && /^image\/(jpeg|png|gif|webp)$/i.test(photo.mime)) return c.body(new Uint8Array(photo.data), 200, { ...headers, "content-type": photo.mime });
+    const domain = address.split("@")[1] || "";
+    if (!domain || FREEMAIL.has(domain) || !/^[a-z0-9.-]+\.[a-z]{2,}$/.test(domain)) return c.body(null, 404, headers);
+    const pic = (await domainPicture(baseDomain(domain)).catch(() => null)) ?? null;
+    if (!pic) return c.body(null, 404, { ...headers, "cache-control": "private, max-age=21600" });
+    return c.body(new Uint8Array(pic.data), 200, { ...headers, "content-type": pic.type });
+  })
+
+  // ---- Newsletters --------------------------------------------------------------------
+  /** Everyone who sends newsletters, with counts – for tidying up. */
+  .get("/newsletters", (c) => {
+    const user = c.get("user");
+    const rows = all<{ from_addr: string; from_name: string; n: number; unread: number; last: number; last_id: number; list: number }>(
+      `SELECT lower(m.from_addr) AS from_addr, max(m.from_name) AS from_name, count(*) AS n, sum(CASE WHEN m.seen = 0 THEN 1 ELSE 0 END) AS unread,
+              max(m.date) AS last, max(m.id) AS last_id, max(CASE WHEN m.list_info != '' THEN 1 ELSE 0 END) AS list
+       FROM messages m JOIN accounts a ON a.id = m.account_id JOIN folders f ON f.id = m.folder_id
+       WHERE a.user_id = ? AND f.role NOT IN ('trash', 'junk', 'sent', 'drafts') AND (m.category = 'newsletter' OR m.list_info != '')
+       GROUP BY lower(m.from_addr) ORDER BY last DESC LIMIT 500`,
+      user.id,
+    );
+    return c.json(rows.map((r) => ({ address: r.from_addr, name: r.from_name, count: r.n, unread: r.unread, last: r.last, lastId: r.last_id, unsubscribe: !!r.list })));
+  })
+
+  /** One action for every mail of the chosen newsletter senders. */
+  .post("/newsletters/action", async (c) => {
+    const user = c.get("user");
+    const b = z.object({ senders: z.array(z.string().max(320)).min(1).max(200), action: z.enum(["read", "archive", "delete", "unsubscribe"]) }).parse(await c.req.json());
+    const addrs = b.senders.map((x) => x.toLowerCase());
+    const ph = addrs.map(() => "?").join(",");
+    if (b.action === "unsubscribe") {
+      const results: { address: string; ok: boolean; url?: string }[] = [];
+      for (const a of addrs) {
+        const m = one<MessageRow>(
+          `SELECT m.*, f.role, f.path FROM messages m JOIN folders f ON f.id = m.folder_id JOIN accounts x ON x.id = m.account_id
+           WHERE x.user_id = ? AND lower(m.from_addr) = ? AND m.list_info != '' ORDER BY m.date DESC LIMIT 1`,
+          user.id, a,
+        );
+        const r = m ? await unsubscribe(user.id, m).catch(() => null) : null;
+        results.push({ address: a, ok: !!r?.ok, url: r?.url });
+      }
+      return c.json({ ok: true, results });
+    }
+    const ids = all<{ id: number }>(
+      `SELECT m.id FROM messages m JOIN accounts a ON a.id = m.account_id JOIN folders f ON f.id = m.folder_id
+       WHERE a.user_id = ? AND lower(m.from_addr) IN (${ph}) AND f.role NOT IN ('trash', 'junk', 'sent', 'drafts'${b.action === "archive" ? ", 'archive'" : ""})${b.action === "read" ? " AND m.seen = 0" : ""} LIMIT 5000`,
+      user.id, ...addrs,
+    ).map((r) => r.id);
+    if (!ids.length) return c.json({ ok: true, count: 0 });
+    try {
+      if (b.action === "read") await sync.setFlag(user.id, ids, "seen", true);
+      else if (b.action === "archive") await sync.move(user.id, ids, "archive");
+      else await sync.remove(user.id, ids);
+    } catch (e) {
+      mailError(e);
+    }
+    return c.json({ ok: true, count: ids.length });
   })
 
   // ---- Rules --------------------------------------------------------------------------

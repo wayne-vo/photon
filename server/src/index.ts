@@ -17,6 +17,7 @@ import { mailRoutes } from "./routes/mail.js";
 import { davRoutes } from "./routes/dav.js";
 import { aiRoutes } from "./routes/ai.js";
 import { AiError, pruneCache } from "./ai/claude.js";
+import { filesRoutes } from "./routes/files.js";
 import * as dav from "./dav/sync.js";
 import { MailError } from "./mail/credentials.js";
 import * as sync from "./mail/sync.js";
@@ -47,7 +48,8 @@ const api = new Hono<AppEnv>()
   .route("/avatars", avatarRoutes)
   .route("/mail", mailRoutes)
   .route("/dav", davRoutes)
-  .route("/ai", aiRoutes);
+  .route("/ai", aiRoutes)
+  .route("/files", filesRoutes);
 
 api.notFound((c) => c.json({ error: "not_found" }, 404));
 

@@ -20,6 +20,8 @@ Intersphere (wayne-vo/intersphere); the mail ideas come from Stephan Baartz's "P
     - `disposable.ts` – mail.tm addresses (receive only).
   - `dav/` – contacts and calendars: `sync.ts` (tsdav client per source, copy in `dav_*` tables refreshed when the ctag changes, every 5 min; writes go to the server first), `vcard.ts` (own vCard reader/writer that keeps unknown lines), `ical.ts` (ical.js: events, repeats, EXDATE, times as UTC ms, all-day as UTC midnight). Tasks are VTODO objects in CalDAV lists (`dav_todos`; tsdav must be given `ALL_OBJECTS` filters, it asks for VEVENT only by default). Birthdays are generated from `dav_contacts.birthday` (`/dav/events?birthdays=1`), not stored. Routes under `/api/dav`. iCloud sources can reuse an iCloud mailbox's app password (`dav_sources.account_id`). Changes emit `dav` on the mail SSE stream.
   - Invitations: `text/calendar` parts or .ics attachments of a mail are parsed on open (`invite` in `/mail/messages/:id`); `POST /mail/messages/:id/invite` stores the event (my PARTSTAT set) and sends METHOD:REPLY to the organizer through the outbox (`icalEvent`).
+  - Nextcloud files: `dav/files.ts` (WebDAV under the user's principal, OCS share links) with routes `/api/files` (browse, attach, share, park big uploads as links); mails go to Nextcloud as PDF (`mail/pdf.ts`, pdfkit, Latin-1 fonts) + attachments via `POST /mail/messages/:id/cloud`.
+  - Sender pictures: `/mail/avatar?address=` (contact photo, else BIMI logo or site icon of non-freemail domains, cached in `sender_images`). Sender card data: `/mail/sender`. Newsletter corner: `/mail/newsletters` (+ `/action`).
   - Rules: `mail/rules.ts` (`mail_rules`), run through `sync.setNewMailFilter` before new inbox mails are announced.
   - `ai/` – Claude through the Anthropic Messages API (plain fetch, no SDK): `claude.ts` (per-user encrypted key in
     `ai_settings`, optional instance key `PHOTON_ANTHROPIC_KEY`, two model roles `fast`/`smart`, token usage in `ai_usage`,
@@ -37,7 +39,7 @@ Intersphere (wayne-vo/intersphere); the mail ideas come from Stephan Baartz's "P
   - Mobile: tab bar docked to the bottom. `md+` (≥ 740 px, iPad counts as desktop): sidebar (icon-only until `lg`,
     collapsible from `lg` on, choice per device in localStorage). The sidebar is dark in both themes (`--side-*` tokens)
     with the white glider `public/icons/logo-white.svg`.
-  - Main sections: Heute (`/today`, optional start page), Mail, Kalender, Aufgaben, Kontakte (phones: contacts under "Mehr"). `lib/dialogs.ts` opens the event/task dialog from anywhere (`<DialogHost />`).
+  - Main sections: Heute (`/today`, optional start page), Mail, Kalender, Aufgaben, Kontakte (phones: contacts under "Mehr"). `lib/dialogs.ts` opens the event/task dialog from anywhere (`<DialogHost />`), `SenderCard.tsx` the sender card. Mails sent without a connection wait in `lib/offlineOutbox.ts` (localStorage) and go out on `online`.
   - The reader steps through the list the user saw (`lib/listOrder.ts`); after delete/archive it shows the next mail.
   - Claude in the UI: `lib/ai.ts`, `components/ai/*` (summary card, composer bar, tidy-up dialog), `pages/claude` (assistant),
     `pages/settings/Claude.tsx`. New features: think about what Claude could add, and give it a right-click entry where it fits.

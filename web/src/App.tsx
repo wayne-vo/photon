@@ -17,6 +17,7 @@ const ContactsPage = lazy(() => import("@/pages/contacts/ContactsPage").then((m)
 const CalendarPage = lazy(() => import("@/pages/calendar/CalendarPage").then((m) => ({ default: m.CalendarPage })));
 const TasksPage = lazy(() => import("@/pages/tasks/TasksPage").then((m) => ({ default: m.TasksPage })));
 const TodayPage = lazy(() => import("@/pages/today/TodayPage").then((m) => ({ default: m.TodayPage })));
+const NewslettersPage = lazy(() => import("@/pages/mail/NewslettersPage").then((m) => ({ default: m.NewslettersPage })));
 const RulesPage = lazy(() => import("@/pages/settings/Rules").then((m) => ({ default: m.RulesPage })));
 const DavPage = lazy(() => import("@/pages/settings/Dav").then((m) => ({ default: m.DavPage })));
 const ClaudePage = lazy(() => import("@/pages/claude/ClaudePage").then((m) => ({ default: m.ClaudePage })));
@@ -71,6 +72,7 @@ export function App() {
             <Route path="tasks" element={<TasksPage />} />
             <Route path="today" element={<TodayPage />} />
             <Route path="claude" element={<ClaudePage />} />
+            <Route path="newsletters" element={<NewslettersPage />} />
             <Route path="settings" element={<SettingsLayout />}>
               <Route index element={<SettingsIndex />} />
               <Route path="profile" element={<ProfilePage />} />

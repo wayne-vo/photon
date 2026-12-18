@@ -26,6 +26,9 @@ function Notifications() {
   const [busy, setBusy] = useState(false);
   const [vipOnly, setVipOnly] = usePref<boolean>("push.vipOnly", false);
   const [newsletters, setNewsletters] = usePref<boolean>("push.newsletters", false);
+  const [knownOnly, setKnownOnly] = usePref<boolean>("push.knownOnly", false);
+  const [quiet, setQuiet] = usePref<{ on: boolean; from: string; to: string }>("push.quiet", { on: false, from: "22:00", to: "07:00" });
+  const [quietVip, setQuietVip] = usePref<boolean>("push.quietVip", true);
   useEffect(() => {
     void currentSubscription().then((s) => setOn(!!s && Notification.permission === "granted"));
   }, []);
@@ -68,6 +71,23 @@ function Notifications() {
         <Row title={t("mailprefs.pushNewsletters")}>
           <Toggle checked={newsletters} onChange={setNewsletters} />
         </Row>
+        <Row title={t("mailprefs.pushKnownOnly")} hint={t("mailprefs.pushKnownOnlyHint")}>
+          <Toggle checked={knownOnly} onChange={setKnownOnly} />
+        </Row>
+        <Row title={t("mailprefs.quiet")} hint={t("mailprefs.quietHint")}>
+          <Toggle checked={quiet.on} onChange={(on) => setQuiet({ ...quiet, on })} />
+        </Row>
+        {quiet.on && (
+          <div className="flex flex-wrap items-center gap-2 px-4 py-3 text-[14px]">
+            {t("mailprefs.quietFrom")}
+            <Input type="time" value={quiet.from} onChange={(e) => setQuiet({ ...quiet, from: e.target.value })} className="w-[110px]" />
+            {t("mailprefs.quietTo")}
+            <Input type="time" value={quiet.to} onChange={(e) => setQuiet({ ...quiet, to: e.target.value })} className="w-[110px]" />
+            <label className="ml-auto flex items-center gap-2 text-muted">
+              <Toggle checked={quietVip} onChange={setQuietVip} /> {t("mailprefs.quietVip")}
+            </label>
+          </div>
+        )}
         {on && (
           <div className="px-4 py-3">
             <Button size="sm" icon={<Bell className="size-3.5" />} onClick={() => void api("/mail/push/test", { method: "POST" })}>
@@ -179,12 +199,16 @@ export function MailPrefsPage() {
       ))}
     </select>
   );
+  const [senderImages, setSenderImages] = usePref<boolean>("mail.senderImages", true);
   return (
     <div className="space-y-8">
       <PageHeader title={t("settings.mail")} subtitle={t("mailprefs.intro")} />
       <Card className="divide-y divide-line">
         <Row title={t("mailprefs.startPage")} hint={t("mailprefs.startPageHint")}>
           <Segmented value={start} onChange={setStart} options={[{ value: "mail", label: t("nav.mail") }, { value: "today", label: t("nav.today") }]} />
+        </Row>
+        <Row title={t("mailprefs.senderImages")} hint={t("mailprefs.senderImagesHint")}>
+          <Toggle checked={senderImages} onChange={setSenderImages} />
         </Row>
         <Row title={t("mailprefs.threads")} hint={t("mailprefs.threadsHint")}>
           <Toggle checked={threads} onChange={setThreads} />
