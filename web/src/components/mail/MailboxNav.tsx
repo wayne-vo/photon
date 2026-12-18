@@ -3,7 +3,7 @@ import { NavLink, useNavigate } from "react-router";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle, Archive, CalendarClock, ChevronDown, ChevronRight, Clock, File, FileText, Flag, Folder, FolderPlus, Inbox,
-  Mail, MailOpen, Paperclip, Pencil, Receipt, RefreshCw, Send, Settings, ShieldAlert, Star, Sun, Trash2, Eraser, EyeOff,
+  Mail, MailOpen, Newspaper, Paperclip, Pencil, Receipt, RefreshCw, Send, Settings, ShieldAlert, Star, Sun, Trash2, Eraser, EyeOff,
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { errorMessage, useT, type MessageKey } from "@/lib/i18n";
@@ -12,6 +12,7 @@ import {
   type Account, type AreaFilter, type DragMails, type Folder as FolderT,
 } from "@/lib/mail";
 import { contextMenu, type MenuItem } from "@/components/Menu";
+import { useOfflineQueue } from "@/lib/offlineOutbox";
 import { askConfirm, askText } from "@/components/Prompt";
 import { toast } from "@/components/Toast";
 import { cn } from "@/components/ui";
@@ -273,6 +274,7 @@ export function MailboxNav({ onNavigate, onNewFolder }: { onNavigate?: () => voi
   const area = useArea();
   const overview = useOverview();
   const action = useMailAction();
+  const queued = useOfflineQueue();
   const flagDropped = async (d: DragMails) => {
     const ids = [...(await expandThreadIds(d.rows, d.threads)).keys()];
     await action.mutateAsync({ ids, action: "flag" }).catch(() => undefined);
@@ -311,7 +313,10 @@ export function MailboxNav({ onNavigate, onNewFolder }: { onNavigate?: () => voi
             ]}
           />
         ))}
-        {!!d?.outbox.length && <Row to="/m/outbox" icon={CalendarClock} label={t("mail.box.outbox")} count={d.outbox.length} color="#e5484d" onNavigate={onNavigate} />}
+        {(!!d?.outbox.length || queued.length > 0) && (
+          <Row to="/m/outbox" icon={CalendarClock} label={t("mail.box.outbox")} count={(d?.outbox.length ?? 0) + queued.length} color="#e5484d" onNavigate={onNavigate} />
+        )}
+        <Row to="/newsletters" icon={Newspaper} label={t("news.title")} color="#0d9488" onNavigate={onNavigate} end={false} />
       </div>
       {accounts.map((a) => (
         <AccountSection key={a.id} account={a} folders={d?.folders.filter((f) => f.accountId === a.id) ?? []} onNavigate={onNavigate} onNewFolder={onNewFolder} />

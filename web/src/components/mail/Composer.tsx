@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent }
 import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  Bold, CalendarClock, ChevronDown, Clock, FileText, Italic, Link2, List, ListOrdered, Loader2, Maximize2, Minimize2, Paperclip, Quote, Send, Sparkles, Trash2, Underline, X,
+  Bold, CalendarClock, ChevronDown, Clock, Cloud, FileText, Italic, Link2, List, ListOrdered, Loader2, Maximize2, Minimize2, Paperclip, Quote, Send, Sparkles, Trash2, Underline, X,
 } from "lucide-react";
 import { ComposerAiBar, useComposerAi } from "@/components/ai/ComposerAi";
 import { api, ApiError } from "@/lib/api";
@@ -14,6 +14,8 @@ import { formatBytes } from "@/lib/format";
 import { toast } from "@/components/Toast";
 import { askConfirm } from "@/components/Prompt";
 import { useMenu } from "@/components/Menu";
+import { CloudPicker, useCloudSources, type CloudEntry } from "@/components/CloudPicker";
+import { isOffline, queueOffline } from "@/lib/offlineOutbox";
 import { Button, cn } from "@/components/ui";
 
 const EMAIL = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]{2,}$/;
@@ -336,6 +338,48 @@ function ComposerWindow({ initial }: { initial: ComposeState }) {
     }
   };
 
+  const cloud = useCloudSources();
+  const [picker, setPicker] = useState<null | "attach" | "link">(null);
+  /** Puts HTML below the own text (above signature and quote). */
+  const insertBlock = (html: string) => {
+    const el = editor.current;
+    if (!el) return;
+    const anchor = el.querySelector(".photon-signature")?.previousElementSibling ?? el.querySelector(".photon-signature") ?? el.querySelector(":scope > blockquote");
+    const wrap = document.createElement("div");
+    wrap.innerHTML = html;
+    if (anchor) el.insertBefore(wrap, anchor);
+    else el.appendChild(wrap);
+    dirty.current = true;
+  };
+  const linkHtml = (links: { url: string; name: string }[]) =>
+    links.map((l) => `<div>📎 <a href="${l.url.replace(/"/g, "&quot;")}">${l.name.replace(/[<>&]/g, "")}</a></div>`).join("");
+  const attachFromCloud = async (sid: number, entries: CloudEntry[]) => {
+    for (const e of entries) {
+      const key = `${e.path}-${Math.random()}`;
+      setS((o) => ({ ...o, attachments: [...o.attachments, { key, name: e.name, size: e.size, type: e.type, uploading: true }] }));
+      dirty.current = true;
+      try {
+        const d = await api<{ id: string }>(`/files/${sid}/attach`, { body: { path: e.path } });
+        setS((o) => ({ ...o, attachments: o.attachments.map((a) => (a.key === key ? { ...a, upload: d.id, uploading: false } : a)) }));
+      } catch (err) {
+        setS((o) => ({ ...o, attachments: o.attachments.map((a) => (a.key === key ? { ...a, uploading: false, failed: true } : a)) }));
+        toast({ text: errorMessage(t, err), tone: "danger" });
+      }
+    }
+  };
+  const linkFromCloud = async (sid: number, entries: CloudEntry[], folder: string) => {
+    const targets = entries.length ? entries.map((e) => e.path) : [folder];
+    const links: { url: string; name: string }[] = [];
+    for (const path of targets) {
+      try {
+        links.push(await api<{ url: string; name: string }>(`/files/${sid}/share`, { body: { path } }));
+      } catch (err) {
+        toast({ text: errorMessage(t, err), tone: "danger" });
+      }
+    }
+    if (links.length) insertBlock(linkHtml(links));
+  };
+
   const exec = (cmd: string, arg?: string) => {
     editor.current?.focus();
     if (cmd === "link") {
@@ -360,9 +404,35 @@ function ComposerWindow({ initial }: { initial: ComposeState }) {
       !(await askConfirm({ title: t("mail.attachmentTitle"), text: t("mail.confirmNoAttachment"), confirm: t("mail.sendAnyway") }))
     )
       return;
+    // Big attachments: offer to send them as Nextcloud links instead.
+    const total = s.attachments.reduce((n, a) => n + (a.upload ? a.size : 0), 0);
+    let state = s;
+    if (total > 20 * 1024 * 1024 && cloud.data?.length && navigator.onLine) {
+      if (await askConfirm({ title: t("cloud.bigTitle"), text: t("cloud.bigText", { size: formatBytes(total, locale) }), confirm: t("cloud.bigConfirm") })) {
+        setSending(true);
+        const links: { url: string; name: string }[] = [];
+        const keep: ComposeAttachment[] = [];
+        for (const a of s.attachments) {
+          if (!a.upload || a.size < 2 * 1024 * 1024) {
+            keep.push(a);
+            continue;
+          }
+          try {
+            links.push(await api<{ url: string; name: string }>(`/files/${cloud.data[0].id}/share-upload`, { body: { upload: a.upload, days: 30 } }));
+          } catch (err) {
+            keep.push(a);
+            toast({ text: errorMessage(t, err), tone: "danger" });
+          }
+        }
+        if (links.length) insertBlock(`<div><br></div>${linkHtml(links)}`);
+        state = { ...s, attachments: keep };
+        setS(state);
+        setSending(false);
+      }
+    }
     setSending(true);
     try {
-      const p = payload();
+      const p = { ...payload(), ...(state !== s ? { html: editor.current?.innerHTML ?? "", attachments: state.attachments.filter((a) => a.upload).map((a) => ({ upload: a.upload! })) } : {}) };
       const r = await api<{ id: number; sendAt: number }>("/mail/send", {
         body: { mail: { ...p, followUpDays: followUp ? followDays : undefined }, sendAt: at ?? laterAt ?? undefined, undoSeconds },
       });
@@ -387,6 +457,15 @@ function ComposerWindow({ initial }: { initial: ComposeState }) {
       window.setTimeout(() => void invalidateMail(qc), (scheduled ? 1 : undoSeconds) * 1000 + 2500);
     } catch (e) {
       setSending(false);
+      // No connection: keep it on this device, it goes out when the device is online again.
+      if (isOffline(e)) {
+        const p = payload();
+        if (p.attachments.some((a) => !("upload" in a) && !("message" in a))) return toast({ text: t("error.generic"), tone: "danger" });
+        queueOffline({ ...p, followUpDays: followUp ? followDays : undefined } as Record<string, unknown>, at ?? laterAt ?? undefined);
+        closeCompose();
+        toast({ text: t("offline.queued"), ms: 5000 });
+        return;
+      }
       toast({ text: e instanceof ApiError ? errorMessage(t, e) : t("error.generic"), tone: "danger" });
     }
   };
@@ -556,7 +635,19 @@ function ComposerWindow({ initial }: { initial: ComposeState }) {
           >
             <Sparkles className={cn("size-[18px]", ai.busy && "animate-pulse")} />
           </button>
-          <button onClick={() => fileInput.current?.click()} className="rounded-lg p-2 text-muted hover:bg-surface-2 hover:text-fg" title={t("mail.attach")}>
+          <button
+            onClick={(e) =>
+              cloud.data?.length
+                ? menu.openAt(e.currentTarget, [
+                    { label: t("cloud.fromDevice"), icon: <Paperclip />, onClick: () => fileInput.current?.click() },
+                    { label: t("cloud.attach"), icon: <Cloud />, onClick: () => setPicker("attach") },
+                    { label: t("cloud.insertLink"), icon: <Link2 />, onClick: () => setPicker("link") },
+                  ])
+                : fileInput.current?.click()
+            }
+            className="rounded-lg p-2 text-muted hover:bg-surface-2 hover:text-fg"
+            title={t("mail.attach")}
+          >
             <Paperclip className="size-[18px]" />
           </button>
           <div className="mx-1 h-5 w-px bg-line" />
@@ -596,6 +687,16 @@ function ComposerWindow({ initial }: { initial: ComposeState }) {
         </div>
       </div>
       {menu.node}
+      {picker && (
+        <CloudPicker
+          mode="files"
+          title={picker === "attach" ? t("cloud.attach") : t("cloud.insertLink")}
+          confirm={picker === "attach" ? t("cloud.attachConfirm") : t("cloud.linkConfirm")}
+          remember="compose"
+          onPick={(sid, x) => (picker === "attach" ? attachFromCloud(sid, x.entries) : linkFromCloud(sid, x.entries, x.path))}
+          onClose={() => setPicker(null)}
+        />
+      )}
     </div>,
     document.body,
   );

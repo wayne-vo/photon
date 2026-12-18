@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import {
-  Archive, CheckSquare, Copy, Filter, CornerUpRight, FolderInput, Inbox, Reply, ReplyAll, UserSearch, ListFilter, Mail, MailOpen, Menu as MenuIcon, PenSquare, Pencil, RefreshCw, RotateCw, Search, Send, Settings, Sparkles, Star, Trash2, X,
+  Archive, CheckSquare, Copy, Filter, WifiOff, CornerUpRight, FolderInput, Inbox, Reply, ReplyAll, UserSearch, ListFilter, Mail, MailOpen, Menu as MenuIcon, PenSquare, Pencil, RefreshCw, RotateCw, Search, Send, Settings, Sparkles, Star, Trash2, X,
 } from "lucide-react";
 import { useAiReady } from "@/lib/ai";
 import { TriageDialog } from "@/components/ai/TriageDialog";
@@ -11,6 +11,7 @@ import { errorMessage, useT, type MessageKey } from "@/lib/i18n";
 import { boxPath, DRAG_MIME, invalidateMail, type DragMails, type MessageBody, useAccounts, useMessageList, useOverview, type MessageSummary } from "@/lib/mail";
 import { openCompose, draftFrom, forwardFrom, replyFrom } from "@/lib/compose";
 import { usePref } from "@/lib/prefs";
+import { dropQueued, useOfflineQueue } from "@/lib/offlineOutbox";
 import { contextMenu, useMenu } from "@/components/Menu";
 import { toast } from "@/components/Toast";
 import { copyText } from "@/components/Menu";
@@ -58,9 +59,30 @@ function Outbox() {
   const overview = useOverview();
   const qc = useQueryClient();
   const items = overview.data?.outbox ?? [];
-  if (!items.length) return <p className="p-8 text-center text-muted">{t("mail.outboxEmpty")}</p>;
+  const queued = useOfflineQueue();
+  if (!items.length && !queued.length) return <p className="p-8 text-center text-muted">{t("mail.outboxEmpty")}</p>;
   return (
     <div className="space-y-2 p-3">
+      {queued.map((q) => (
+        <div
+          key={q.key}
+          className="rounded-2xl border border-dashed border-line-strong bg-surface p-3"
+          {...contextMenu(() => [
+            { label: t("mail.edit"), icon: <Pencil />, onClick: () => { dropQueued(q.key); openCompose({ ...(q.mail as object), html: String(q.mail.html ?? "") }); } },
+            { label: t("mail.discard"), icon: <Trash2 />, danger: true, onClick: () => dropQueued(q.key) },
+          ])}
+        >
+          <div className="flex items-center gap-2 text-[12.5px] font-semibold text-warning">
+            <WifiOff className="size-3.5" /> {q.error ? errorMessage(t, { code: q.error }) : t("offline.waiting")}
+          </div>
+          <div className="mt-1 truncate text-[15px] font-semibold">{q.mail.subject || t("mail.noSubject")}</div>
+          <div className="truncate text-[13px] text-muted">{(q.mail.to ?? []).map((x) => x.name || x.address).join(", ")}</div>
+          <div className="mt-2 flex justify-end gap-2">
+            <Button size="sm" variant="ghost" onClick={() => dropQueued(q.key)}>{t("mail.discard")}</Button>
+            <Button size="sm" onClick={() => { dropQueued(q.key); openCompose({ ...(q.mail as object), html: String(q.mail.html ?? "") }); }}>{t("mail.edit")}</Button>
+          </div>
+        </div>
+      ))}
       {items.map((o) => {
         const edit = async () => {
           const r = await api<{ mail: Record<string, unknown> }>(`/mail/outbox/${o.id}/undo`, { method: "POST" }).catch(() => null);
@@ -129,8 +151,15 @@ function ListPane({ box, activeId, onOpen, onMenu }: { box: string; activeId: nu
   const overview = useOverview();
   const accounts = useAccounts();
   const [q, setQ] = useState("");
+  // "All mails from …" from the sender card.
+  useEffect(() => {
+    const on = (e: Event) => setQ(String((e as CustomEvent<string>).detail));
+    window.addEventListener("photon:search", on);
+    return () => window.removeEventListener("photon:search", on);
+  }, []);
   const [query, setQuery] = useState("");
-  const [category, setCategory] = useState("");
+  // "?category=newsletter" (reading list from the newsletter corner) preselects a chip.
+  const [category, setCategory] = useState(() => new URLSearchParams(window.location.search).get("category") ?? "");
   const [onlyUnread, setOnlyUnread] = useState(false);
   const [threads] = usePref<boolean>("mail.threads", true);
   const [categories] = usePref<boolean>("mail.categories", true);

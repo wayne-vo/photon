@@ -9,9 +9,11 @@ import { useT, type MessageKey } from "@/lib/i18n";
 import { useMailEvents, useOverview } from "@/lib/mail";
 import { trackVisibility } from "@/lib/push";
 import { Composer } from "./mail/Composer";
-import { Toaster } from "./Toast";
+import { Toaster, toast } from "./Toast";
 import { MenuHost } from "./Menu";
 import { PromptHost } from "./Prompt";
+import { SenderCardHost } from "./mail/SenderCard";
+import { flushOffline } from "@/lib/offlineOutbox";
 import { setPersonExtras } from "./mail/Reader";
 import { UserPlus } from "lucide-react";
 import type { ContactSummary } from "@/lib/dav";
@@ -270,6 +272,29 @@ export function Shell() {
     }
     if (startPage === "today" && window.location.pathname === "/") navigate("/today", { replace: true });
   }, [prefsReady, startPage, navigate]);
+  // Mails written offline go out once there is a connection; the time zone serves quiet hours for push.
+  const qcShell = useQueryClient();
+  const [tzPref, setTzPref, tzReady] = usePref<string>("tz", "");
+  useEffect(() => {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (tzReady && tz && tz !== tzPref) setTzPref(tz);
+  }, [tzReady, tzPref, setTzPref]);
+  useEffect(() => {
+    const go = async () => {
+      const n = await flushOffline();
+      if (n) {
+        toast({ text: t("offline.sent", { n }) });
+        void qcShell.invalidateQueries({ queryKey: ["mail"] });
+      }
+    };
+    void go();
+    window.addEventListener("online", go);
+    const h = window.setInterval(go, 60000);
+    return () => {
+      window.removeEventListener("online", go);
+      window.clearInterval(h);
+    };
+  }, [t, qcShell]);
   // Right click on a person in a mail: open the contact, or start a new one with name and address filled in.
   useEffect(() => {
     setPersonExtras((p) => [
@@ -305,7 +330,7 @@ export function Shell() {
     void (unread ? n.setAppBadge?.(unread) : n.clearAppBadge?.())?.catch(() => undefined);
   }, [unread]);
   // Full-height pages (own scrolling panes): mail, contacts, calendar.
-  const mail = pathname === "/" || pathname.startsWith("/m/") || pathname === "/mailboxes" || pathname.startsWith("/contacts") || pathname.startsWith("/calendar") || pathname.startsWith("/tasks") || pathname.startsWith("/claude");
+  const mail = pathname === "/" || pathname.startsWith("/m/") || pathname === "/mailboxes" || pathname.startsWith("/contacts") || pathname.startsWith("/calendar") || pathname.startsWith("/tasks") || pathname.startsWith("/claude") || pathname.startsWith("/newsletters");
   const [collapsed] = useSidebarCollapsed();
   return (
     <div className="min-h-dvh">
@@ -330,6 +355,7 @@ export function Shell() {
       <Toaster />
       <MenuHost />
       <DialogHost />
+      <SenderCardHost />
       <PromptHost />
     </div>
   );

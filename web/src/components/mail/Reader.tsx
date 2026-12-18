@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   Archive, BellOff, Bell, ChevronLeft, ChevronDown, ChevronUp, Code2, CornerUpLeft, CornerUpRight, Download, Eye, FileText, FolderInput, Image as ImageIcon,
-  Mail, MailOpen, MoreHorizontal, Printer, Clock, AlarmClockOff, Reply, ReplyAll, ShieldAlert, ShieldOff, Star, Trash2, Undo2, UserX, MailX, Copy, PenSquare, ExternalLink, CalendarPlus, ListTodo,
+  Mail, MailOpen, MoreHorizontal, Printer, Clock, AlarmClockOff, Reply, ReplyAll, ShieldAlert, ShieldOff, Star, Trash2, Undo2, UserX, MailX, Copy, PenSquare, ExternalLink, CalendarPlus, ListTodo, Info, FileDown, Cloud,
   Sparkles, MessageCircle, Square,
 } from "lucide-react";
 import { useLocation, useNavigate } from "react-router";
@@ -19,6 +19,8 @@ import { formatBytes } from "@/lib/format";
 import { contextMenu, copyText, useMenu, type MenuItem } from "@/components/Menu";
 import { openDialog } from "@/lib/dialogs";
 import { InviteCard } from "./InviteCard";
+import { showSenderCard } from "./SenderCard";
+import { CloudPicker } from "@/components/CloudPicker";
 import { toast } from "@/components/Toast";
 import { Button, Spinner, cn } from "@/components/ui";
 import { MailFrame, TextBody } from "./MailFrame";
@@ -169,6 +171,7 @@ function MessageCard({ summary, expanded, onToggle, onReply }: { summary: Messag
   }
   const people = (l: { name: string; address: string }[]) => l.map((p) => displayName(p)).join(", ");
   const personMenu = (p: { name: string; address: string }): MenuItem[] => [
+    { label: t("sender.info"), icon: <Info />, onClick: () => showSenderCard(window.innerWidth / 2 - 160, 120, p) },
     { label: `${t("menu.newMailTo")} ${p.name || p.address}`, icon: <PenSquare />, onClick: () => openCompose({ to: [{ name: p.name, address: p.address }] }) },
     { label: t("common.copyAddress"), icon: <Copy />, onClick: () => void copyText(p.address, () => toast({ text: t("common.copied") })) },
     ...personExtras(p),
@@ -196,7 +199,9 @@ function MessageCard({ summary, expanded, onToggle, onReply }: { summary: Messag
   return (
     <article className="rounded-3xl border border-line bg-surface p-4 shadow-card md:p-6" {...contextMenu(cardMenu)}>
       <header className="flex items-start gap-3">
-        <SenderAvatar name={m.fromName} address={m.from} className="size-10" />
+        <button onClick={(e) => showSenderCard(e.clientX, e.clientY, { name: m.fromName, address: m.from })} title={t("sender.info")} className="shrink-0 rounded-full">
+          <SenderAvatar name={m.fromName} address={m.from} className="size-10" />
+        </button>
         <div className="min-w-0 flex-1">
           <div className="flex items-baseline gap-2">
             <button onClick={onToggle} {...contextMenu(() => personMenu({ name: m.fromName, address: m.from }))} className="min-w-0 truncate text-left text-[15.5px] font-bold">
@@ -433,6 +438,7 @@ export function Reader({
   const act = useActionWithUndo();
   const menu = useMenu();
   const [open, setOpen] = useState<Set<number>>(new Set());
+  const [cloudFor, setCloudFor] = useState<number | null>(null);
   const list = thread.data?.messages ?? [];
   const last = list[list.length - 1];
   const clicked = list.find((m) => m.id === id) ?? last;
@@ -600,6 +606,16 @@ export function Reader({
       : []),
     { label: t("ai.askAbout"), icon: <MessageCircle />, separator: true, onClick: () => navigate("/claude", { state: { messageId: clicked.id } }) },
     { label: t("mail.print"), icon: <Printer />, separator: true, onClick: () => window.print() },
+    {
+      label: t("mail.pdf"),
+      icon: <FileDown />,
+      onClick: () => {
+        const a = document.createElement("a");
+        a.href = `/api/mail/messages/${clicked.id}/pdf`;
+        a.click();
+      },
+    },
+    { label: t("cloud.store"), icon: <Cloud />, onClick: () => setCloudFor(clicked.id) },
     { label: t("mail.source"), icon: <Code2 />, onClick: () => window.open(`/api/mail/messages/${clicked.id}/source`, "_blank") },
   ];
 
@@ -704,6 +720,23 @@ export function Reader({
         </div>
       </div>
       {menu.node}
+      {cloudFor && (
+        <CloudPicker
+          mode="folder"
+          title={t("cloud.store")}
+          confirm={t("cloud.storeHere")}
+          remember="store"
+          onPick={async (sid, x) => {
+            try {
+              const r = await api<{ saved: string[] }>(`/mail/messages/${cloudFor}/cloud`, { body: { sourceId: sid, folder: x.path, pdf: true, attachments: true } });
+              toast({ text: t("cloud.stored", { n: r.saved.length }) });
+            } catch (e) {
+              toast({ text: errorMessage(t, e), tone: "danger" });
+            }
+          }}
+          onClose={() => setCloudFor(null)}
+        />
+      )}
     </div>
   );
 }

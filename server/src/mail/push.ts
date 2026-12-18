@@ -103,6 +103,8 @@ export function setup() {
         if (one("SELECT 1 FROM muted_threads WHERE user_id = ? AND thread = ?", e.userId, m.thread)) continue;
         if (p["push.vipOnly"] && !c?.vip) continue;
         if (m.category === "newsletter" && !p["push.newsletters"]) continue;
+        if (p["push.knownOnly"] && !c && !knownAddress(e.userId, m.from)) continue;
+        if (quietNow(p) && !(p["push.quietVip"] && c?.vip)) continue;
         await notify(e.userId, {
           title: `${c?.vip ? "★ " : ""}${m.fromName || m.from}`,
           body: `${m.subject || "—"}\n${m.preview}`.slice(0, 220),
@@ -141,4 +143,28 @@ export function setup() {
       }
     }
   }, 30_000);
+}
+
+/** Somebody in the address book or someone I have written to. */
+function knownAddress(userId: string, address: string) {
+  const a = address.toLowerCase();
+  if (one("SELECT 1 FROM contacts WHERE user_id = ? AND address = ? AND from_me > 0", userId, a)) return true;
+  return !!one(
+    `SELECT 1 FROM dav_contacts k JOIN dav_collections c ON c.id = k.collection_id JOIN dav_sources s ON s.id = c.source_id WHERE s.user_id = ? AND lower(k.emails) LIKE ? LIMIT 1`,
+    userId, `%"${a.replace(/["%_]/g, "")}"%`,
+  );
+}
+
+/** Quiet hours ("22:00"–"07:00", in the user's time zone as the app last reported it). */
+function quietNow(p: Record<string, unknown>) {
+  const q = p["push.quiet"] as { on?: boolean; from?: string; to?: string } | undefined;
+  if (!q?.on || !q.from || !q.to) return false;
+  const tz = typeof p.tz === "string" ? p.tz : process.env.PHOTON_TZ || "Europe/Berlin";
+  let hm: string;
+  try {
+    hm = new Intl.DateTimeFormat("en-GB", { timeZone: tz, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date());
+  } catch {
+    return false;
+  }
+  return q.from <= q.to ? hm >= q.from && hm < q.to : hm >= q.from || hm < q.to;
 }

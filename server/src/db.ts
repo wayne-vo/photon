@@ -365,6 +365,15 @@ const migrations: string[] = [
     PRIMARY KEY (user_id, key)
   );
   `,
+  // 7: sender pictures (contact photo, BIMI logo or site icon), cached per address/domain
+  `
+  CREATE TABLE sender_images (
+    key TEXT PRIMARY KEY,
+    type TEXT NOT NULL DEFAULT '',
+    data BLOB,
+    fetched_at INTEGER NOT NULL
+  );
+  `,
 ];
 
 function migrate() {

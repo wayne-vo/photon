@@ -3,8 +3,28 @@ import { Archive, Clock, CornerUpLeft, CornerUpRight, Mail, MailOpen, Paperclip,
 import { useT } from "@/lib/i18n";
 import { accountName, displayName, initials, listDate, senderColor, type Account, type MessageSummary } from "@/lib/mail";
 import { cn } from "@/components/ui";
+import { usePref } from "@/lib/prefs";
+
+/** Addresses without a picture this session (no second request). */
+const noPicture = new Set<string>();
 
 export function SenderAvatar({ name, address, className }: { name: string; address: string; className?: string }) {
+  const [on] = usePref<boolean>("mail.senderImages", true);
+  const key = address.toLowerCase();
+  const [failed, setFailed] = useState(() => noPicture.has(key));
+  if (on && key && !failed)
+    return (
+      <img
+        src={`/api/mail/avatar?address=${encodeURIComponent(key)}`}
+        alt=""
+        loading="lazy"
+        onError={() => {
+          noPicture.add(key);
+          setFailed(true);
+        }}
+        className={cn("inline-block size-9 shrink-0 rounded-full border border-line bg-white object-contain", className)}
+      />
+    );
   return (
     <span
       className={cn("inline-flex size-9 shrink-0 items-center justify-center rounded-full text-[13px] font-bold text-white", className)}

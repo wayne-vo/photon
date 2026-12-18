@@ -64,7 +64,7 @@ export function nextcloudUrl(base: string) {
   return u.replace(/\/remote\.php\/webdav.*/, "/remote.php/dav");
 }
 
-function credentials(s: Pick<SourceRow, "account_id" | "username" | "secret_enc">) {
+export function credentials(s: Pick<SourceRow, "account_id" | "username" | "secret_enc">) {
   if (s.account_id) {
     const a = one<AccountRow>("SELECT * FROM accounts WHERE id = ?", s.account_id);
     if (!a) throw new DavError("not_found", 404);

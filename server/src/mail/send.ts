@@ -66,6 +66,13 @@ function uploadPath(userId: string, id: string) {
   return path.join(UPLOADS, `${crypto.createHash("sha256").update(userId).digest("hex").slice(0, 16)}-${id}`);
 }
 
+/** A finished upload: its path on disk and what it is. */
+export function uploaded(userId: string, id: string) {
+  const file = uploadPath(userId, id);
+  if (!fs.existsSync(file)) throw new MailError("attachment_missing", 400);
+  return { file, ...(JSON.parse(fs.readFileSync(file + ".json", "utf8")) as { name: string; type: string; size: number }) };
+}
+
 export async function upload(userId: string, stream: ReadableStream<Uint8Array>, name: string, type: string) {
   const id = crypto.randomBytes(16).toString("base64url");
   const file = uploadPath(userId, id);
