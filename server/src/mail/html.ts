@@ -18,7 +18,27 @@ export interface Prepared {
   blocked: number;
   /** Tracking pixels and tracker pictures that were removed. */
   trackers: number;
+  /** Links whose visible text names another site than the one they lead to. */
+  misleading: { shown: string; target: string }[];
 }
+
+const SECOND_LEVEL = /^(co|com|net|org|gov|ac|edu)\.[a-z]{2}$/;
+/** "login.paypal.com" → "paypal.com", "shop.example.co.uk" → "example.co.uk". */
+export function baseDomain(host: string) {
+  const parts = host.toLowerCase().replace(/\.$/, "").replace(/^www\./, "").split(".");
+  if (parts.length <= 2) return parts.join(".");
+  const last2 = parts.slice(-2).join(".");
+  return SECOND_LEVEL.test(last2) ? parts.slice(-3).join(".") : last2;
+}
+function hostOf(u: string) {
+  try {
+    const x = new URL(/^[a-z][a-z0-9+.-]*:/i.test(u) ? u : `https://${u}`);
+    return /^https?:$/.test(x.protocol) ? x.hostname : null;
+  } catch {
+    return null;
+  }
+}
+const decodeEntities = (s: string) => s.replace(/&amp;/g, "&").replace(/&nbsp;/g, " ").replace(/&#(\d+);/g, (_m, n: string) => String.fromCharCode(Number(n)));
 
 export function prepareHtml(html: string, o: { id: number; inline: { cid: string; part: string }[]; images: boolean }): Prepared {
   let blocked = 0;
@@ -77,6 +97,18 @@ export function prepareHtml(html: string, o: { id: number; inline: { cid: string
     const n = rewrite(u);
     return n ? `url("${n}")` : "none";
   });
+  // Links that show one address but lead to another (a classic phishing trick) get marked.
+  const misleading: Prepared["misleading"] = [];
+  h = h.replace(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi, (all, attrs: string, inner: string) => {
+    const href = attr(`<a ${attrs}>`, "href");
+    const text = decodeEntities(inner.replace(/<[^>]+>/g, "")).trim();
+    if (!href || !/^(https?:\/\/)?([a-z0-9-]+\.)+[a-z]{2,}(\/\S*)?$/i.test(text)) return all;
+    const shown = hostOf(text);
+    const target = hostOf(decodeEntities(href));
+    if (!shown || !target || baseDomain(shown) === baseDomain(target)) return all;
+    if (misleading.length < 10) misleading.push({ shown, target });
+    return `<a data-photon-warn="1" title="→ ${target.replace(/"/g, "")}"${attrs}>${inner}</a>`;
+  });
   h = h.replace(/<a\b/gi, '<a rel="noopener noreferrer" target="_blank"');
   const bodyMatch = /<body[^>]*>([\s\S]*)<\/body>/i.exec(h)?.[1];
   const body = bodyMatch ?? h.replace(/<\/?(html|head|body)[^>]*>/gi, "");
@@ -84,7 +116,8 @@ export function prepareHtml(html: string, o: { id: number; inline: { cid: string
   const styles = [...h.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/gi)]
     .map((m) => m[1].replace(/@import[^;]+;/gi, "").replace(/@font-face\s*{[^}]*}/gi, ""))
     .join("\n");
-  return { html: body.replace(/<style[^>]*>[\s\S]*?<\/style>/gi, ""), styles, blocked, trackers };
+  const warnStyle = misleading.length ? "\na[data-photon-warn]{outline:2px solid #e5484d !important;outline-offset:2px;border-radius:2px}" : "";
+  return { html: body.replace(/<style[^>]*>[\s\S]*?<\/style>/gi, ""), styles: styles + warnStyle, blocked, trackers, misleading };
 }
 
 export function isPrivate(ip: string): boolean {

@@ -15,6 +15,7 @@ const MailboxesPage = lazy(() => import("@/pages/settings/Mailboxes").then((m) =
 const MailPrefsPage = lazy(() => import("@/pages/settings/MailPrefs").then((m) => ({ default: m.MailPrefsPage })));
 const ContactsPage = lazy(() => import("@/pages/contacts/ContactsPage").then((m) => ({ default: m.ContactsPage })));
 const CalendarPage = lazy(() => import("@/pages/calendar/CalendarPage").then((m) => ({ default: m.CalendarPage })));
+const RulesPage = lazy(() => import("@/pages/settings/Rules").then((m) => ({ default: m.RulesPage })));
 const DavPage = lazy(() => import("@/pages/settings/Dav").then((m) => ({ default: m.DavPage })));
 const UsersPage = lazy(() => import("@/pages/settings/Admin").then((m) => ({ default: m.UsersPage })));
 
@@ -70,6 +71,7 @@ export function App() {
               <Route path="mailboxes" element={<MailboxesPage />} />
               <Route path="mail" element={<MailPrefsPage />} />
               <Route path="dav" element={<DavPage />} />
+              <Route path="rules" element={<RulesPage />} />
               <Route path="security" element={<SecurityPage />} />
               <Route path="about" element={<AboutPage />} />
               {user.role === "admin" && <Route path="users" element={<UsersPage />} />}

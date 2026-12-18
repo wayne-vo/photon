@@ -56,10 +56,17 @@ export function useCompose() {
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 export const textToHtml = (s: string) => esc(s).replace(/\r?\n/g, "<br>");
 
-export function signatureHtml(a?: Account) {
-  if (!a?.signature?.trim()) return "";
-  const sig = /<[a-z][\s\S]*>/i.test(a.signature) ? a.signature : textToHtml(a.signature);
-  return `<div><br></div><div class="photon-signature">${sig}</div>`;
+/** The signature for a sender: its own (alias) signature, else the mailbox's. "" = none. */
+export function signatureFor(a?: Account, from?: string) {
+  const id = from ? a?.identities.find((i) => i.email.toLowerCase() === from.toLowerCase()) : a?.identities.find((i) => i.isDefault);
+  const raw = id?.signature?.trim() ? id.signature : a?.signature ?? "";
+  if (!raw.trim()) return "";
+  return /<[a-z][\s\S]*>/i.test(raw) ? raw : textToHtml(raw);
+}
+/** Always leaves a (maybe empty) signature box, so switching "From" can fill it at the right place. */
+export function signatureHtml(a?: Account, from?: string) {
+  const sig = signatureFor(a, from);
+  return sig ? `<div><br></div><div class="photon-signature">${sig}</div>` : `<div class="photon-signature"></div>`;
 }
 
 /** Every own address of the user (mailboxes + aliases). */
@@ -114,7 +121,7 @@ export function replyFrom(body: MessageBody, accounts: Account[], all: boolean, 
     to,
     cc,
     subject: prefixed(m.subject, "Re"),
-    html: `<div><br></div>${signatureHtml(a)}${quote(body, t, locale)}`,
+    html: `<div><br></div>${signatureHtml(a, replySender(a, body))}${quote(body, t, locale)}`,
     replyToId: m.id,
   };
 }
@@ -124,7 +131,7 @@ export function forwardFrom(body: MessageBody, accounts: Account[], t: T, locale
   const a = accounts.find((x) => x.id === m.accountId);
   const when = new Date(m.date).toLocaleString(locale, { dateStyle: "medium", timeStyle: "short" });
   const head =
-    `<div><br></div>${signatureHtml(a)}<div><br></div><div>${esc(t("mail.forwardHeader"))}</div>` +
+    `<div><br></div>${signatureHtml(a, replySender(a, body))}<div><br></div><div>${esc(t("mail.forwardHeader"))}</div>` +
     `<div>${esc(t("mail.field.from"))}: ${esc(m.fromName ? `${m.fromName} <${m.from}>` : m.from)}</div>` +
     `<div>${esc(t("mail.field.date"))}: ${esc(when)}</div>` +
     `<div>${esc(t("mail.field.subject"))}: ${esc(m.subject)}</div>` +

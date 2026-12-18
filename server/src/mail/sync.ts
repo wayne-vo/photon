@@ -27,6 +27,12 @@ export type MailEvent =
   | { type: "sent" | "sendError"; userId: string; outboxId: number; error?: string }
   | { type: "dav"; userId: string };
 
+/** Hook for mail rules: gets new inbox mails, returns the ones that should still be announced (push, banner). */
+let newMailFilter: ((userId: string, accountId: number, mails: NewMail[]) => NewMail[]) | null = null;
+export function setNewMailFilter(fn: typeof newMailFilter) {
+  newMailFilter = fn;
+}
+
 export const events = new EventEmitter();
 events.setMaxListeners(500);
 export const emit = (e: MailEvent) => events.emit("mail", e);
@@ -573,7 +579,11 @@ async function syncMessages(v: Connection, c: ImapFlow, folderId: number, { firs
     lock.release();
   }
   emit({ type: "messages", userId: v.userId, accountId: v.id, folderId: folder.id });
-  if (fresh.length && folder.role === "inbox") emit({ type: "new", userId: v.userId, accountId: v.id, folderId: folder.id, mails: fresh });
+  if (fresh.length && folder.role === "inbox") {
+    // Rules may move or mark new mails first; those are not announced.
+    const announce = newMailFilter ? newMailFilter(v.userId, v.id, fresh) : fresh;
+    if (announce.length) emit({ type: "new", userId: v.userId, accountId: v.id, folderId: folder.id, mails: announce });
+  }
 }
 
 // ---------- Mailboxes without IMAP (disposable addresses) hook in here ----------

@@ -11,9 +11,10 @@ import * as sync from "../mail/sync.js";
 import * as send from "../mail/send.js";
 import * as disposable from "../mail/disposable.js";
 import * as push from "../mail/push.js";
-import { fetchImage, oneClickUnsubscribe, prepareHtml } from "../mail/html.js";
+import { baseDomain, fetchImage, oneClickUnsubscribe, prepareHtml } from "../mail/html.js";
 import { htmlToText } from "../mail/text.js";
 import { searchAddresses } from "./dav.js";
+import * as rules from "../mail/rules.js";
 
 // ---------- helpers ----------
 const area = z.enum(["private", "work"]);
@@ -105,9 +106,9 @@ function publicAccount(a: AccountRow) {
     username: a.username,
     auth,
     aliases: !!PROVIDERS[a.provider]?.aliases || a.provider === "imap",
-    identities: all<{ id: number; email: string; name: string; is_default: number }>(
-      "SELECT id, email, name, is_default FROM identities WHERE account_id = ? ORDER BY position, id", a.id,
-    ).map((i) => ({ id: i.id, email: i.email, name: i.name, isDefault: !!i.is_default })),
+    identities: all<{ id: number; email: string; name: string; is_default: number; signature: string }>(
+      "SELECT id, email, name, is_default, signature FROM identities WHERE account_id = ? ORDER BY position, id", a.id,
+    ).map((i) => ({ id: i.id, email: i.email, name: i.name, isDefault: !!i.is_default, signature: i.signature })),
     state: st.state,
     error: st.error,
     push: st.push,
@@ -190,6 +191,57 @@ function boxCondition(box: string): [string, (string | number)[]] {
 
 function areaCondition(a: string | undefined): [string, string[]] {
   return a === "private" || a === "work" ? [" AND a.area = ?", [a]] : ["", []];
+}
+
+
+// ---------- rules ----------
+const ruleSchema = z.object({
+  name: z.string().trim().max(120).default(""),
+  enabled: z.boolean().default(true),
+  accountId: z.number().int().nullable().optional(),
+  match: z.enum(["all", "any"]).default("all"),
+  conditions: z
+    .array(z.object({ field: z.enum(["from", "to", "subject", "text", "any", "list"]), op: z.enum(["contains", "is", "endsWith", "startsWith", "notContains"]).default("contains"), value: z.string().max(500).default("") }))
+    .min(1)
+    .max(20),
+  actions: z
+    .object({
+      move: z.number().int().nullable().optional(),
+      archive: z.boolean().optional(),
+      read: z.boolean().optional(),
+      flag: z.boolean().optional(),
+      delete: z.boolean().optional(),
+      silent: z.boolean().optional(),
+      stop: z.boolean().optional(),
+    })
+    .refine((a) => a.move || a.archive || a.read || a.flag || a.delete || a.silent, { message: "no_action" }),
+});
+function publicRule(r: rules.RuleRow) {
+  return {
+    id: r.id, name: r.name, enabled: !!r.enabled, accountId: r.account_id, match: r.match,
+    conditions: JSON.parse(r.conditions) as rules.Condition[], actions: JSON.parse(r.actions) as rules.Actions, hits: r.hits,
+  };
+}
+
+
+// ---------- phishing hints ----------
+const BRANDS = ["paypal", "amazon", "apple", "icloud", "microsoft", "outlook", "netflix", "dhl", "sparkasse", "volksbank", "commerzbank", "deutsche bank", "postbank", "ing", "n26", "telekom", "vodafone", "ebay", "google", "facebook", "instagram", "whatsapp", "dpd", "hermes", "elster", "finanzamt"];
+function phishingHints(userId: string, m: MessageRow, misleading: { shown: string; target: string }[]) {
+  const out: { kind: "name_address" | "brand" | "reply_to" | "links"; detail: string }[] = [];
+  const fromDomain = (m.from_addr.split("@")[1] || "").toLowerCase();
+  const own = one("SELECT 1 FROM identities i JOIN accounts a ON a.id = i.account_id WHERE a.user_id = ? AND lower(i.email) = ?", userId, m.from_addr.toLowerCase());
+  if (own || !fromDomain) return out;
+  const known = one<{ n: number }>("SELECT from_me AS n FROM contacts WHERE user_id = ? AND address = ?", userId, m.from_addr)?.n ?? 0;
+  // "PayPal Service <service@paypal.com>" shown as name, sent from somewhere else.
+  const nameAddr = /[a-z0-9._%+-]+@([a-z0-9.-]+\.[a-z]{2,})/i.exec(m.from_name)?.[1];
+  if (nameAddr && baseDomain(nameAddr) !== baseDomain(fromDomain)) out.push({ kind: "name_address", detail: `${nameAddr} ≠ ${fromDomain}` });
+  const name = m.from_name.toLowerCase();
+  const brand = BRANDS.find((b) => new RegExp(`(^|[^a-z])${b}([^a-z]|$)`).test(name));
+  if (brand && !baseDomain(fromDomain).includes(brand.replace(/\s+/g, "")) && !known) out.push({ kind: "brand", detail: `${m.from_name} · ${fromDomain}` });
+  const replyDomain = (m.reply_to.split("@")[1] || "").toLowerCase().replace(/>.*$/, "");
+  if (replyDomain && baseDomain(replyDomain) !== baseDomain(fromDomain) && !m.list_info && !known) out.push({ kind: "reply_to", detail: m.reply_to });
+  if (misleading.length) out.push({ kind: "links", detail: misleading.map((x) => `${x.shown} → ${x.target}`).join(", ") });
+  return out;
 }
 
 // ---------- undo ----------
@@ -391,7 +443,7 @@ export const mailRoutes = new Hono<AppEnv>()
         label: z.string().trim().max(60).optional(),
         color: colorSchema.optional(),
         area: area.optional(),
-        signature: z.string().max(20000).optional(),
+        signature: z.string().max(400000).optional(),
         enabled: z.boolean().optional(),
         notify: z.boolean().optional(),
         password: z.string().min(1).max(500).optional(),
@@ -481,9 +533,10 @@ export const mailRoutes = new Hono<AppEnv>()
       "SELECT i.id, i.account_id FROM identities i JOIN accounts a ON a.id = i.account_id WHERE i.id = ? AND a.user_id = ?", Number(c.req.param("id")), user.id,
     );
     if (!i) throw new HTTPException(404, { message: "not_found" });
-    const b = z.object({ name: z.string().trim().max(120).optional(), isDefault: z.literal(true).optional() }).parse(await c.req.json());
+    const b = z.object({ name: z.string().trim().max(120).optional(), isDefault: z.literal(true).optional(), signature: z.string().max(400000).optional() }).parse(await c.req.json());
     tx(() => {
       if (b.name !== undefined) run("UPDATE identities SET name = ? WHERE id = ?", b.name, i.id);
+      if (b.signature !== undefined) run("UPDATE identities SET signature = ? WHERE id = ?", b.signature, i.id);
       if (b.isDefault) {
         run("UPDATE identities SET is_default = 0 WHERE account_id = ?", i.account_id);
         run("UPDATE identities SET is_default = 1 WHERE id = ?", i.id);
@@ -684,6 +737,7 @@ export const mailRoutes = new Hono<AppEnv>()
       unsubscribe,
       contact: { vip: !!contact?.vip, blocked: !!contact?.blocked, images: !!contact?.images },
       mailer: headers["x-mailer"] || null,
+      warnings: phishingHints(user.id, m, prepared?.misleading ?? []),
     });
   })
 
@@ -863,6 +917,58 @@ export const mailRoutes = new Hono<AppEnv>()
         )
       : [];
     return c.json({ messages: rows.map(publicMessage) });
+  })
+
+  // ---- Rules --------------------------------------------------------------------------
+  .get("/rules", (c) => {
+    const rows = all<rules.RuleRow>("SELECT * FROM mail_rules WHERE user_id = ? ORDER BY position, id", c.get("user").id);
+    return c.json(rows.map(publicRule));
+  })
+  .post("/rules", async (c) => {
+    const user = c.get("user");
+    const b = ruleSchema.parse(await c.req.json());
+    if (b.accountId) myAccount(user.id, b.accountId);
+    if (b.actions.move) myFolder(user.id, b.actions.move);
+    const pos = (one<{ p: number | null }>("SELECT max(position) AS p FROM mail_rules WHERE user_id = ?", user.id)?.p ?? -1) + 1;
+    const r = run(
+      "INSERT INTO mail_rules (user_id, account_id, name, enabled, match, conditions, actions, position, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      user.id, b.accountId ?? null, b.name, b.enabled ? 1 : 0, b.match, JSON.stringify(b.conditions), JSON.stringify(b.actions), pos, now(),
+    );
+    return c.json(publicRule(one<rules.RuleRow>("SELECT * FROM mail_rules WHERE id = ?", Number(r.lastInsertRowid))!), 201);
+  })
+  .put("/rules/order", async (c) => {
+    const { ids } = z.object({ ids: z.array(z.number().int()).max(500) }).parse(await c.req.json());
+    const user = c.get("user");
+    tx(() => ids.forEach((id, i) => run("UPDATE mail_rules SET position = ? WHERE id = ? AND user_id = ?", i, id, user.id)));
+    return c.json({ ok: true });
+  })
+  .put("/rules/:id", async (c) => {
+    const user = c.get("user");
+    const id = Number(c.req.param("id"));
+    if (!one("SELECT 1 FROM mail_rules WHERE id = ? AND user_id = ?", id, user.id)) throw new HTTPException(404, { message: "not_found" });
+    const b = ruleSchema.parse(await c.req.json());
+    if (b.accountId) myAccount(user.id, b.accountId);
+    if (b.actions.move) myFolder(user.id, b.actions.move);
+    run(
+      "UPDATE mail_rules SET account_id = ?, name = ?, enabled = ?, match = ?, conditions = ?, actions = ? WHERE id = ?",
+      b.accountId ?? null, b.name, b.enabled ? 1 : 0, b.match, JSON.stringify(b.conditions), JSON.stringify(b.actions), id,
+    );
+    return c.json(publicRule(one<rules.RuleRow>("SELECT * FROM mail_rules WHERE id = ?", id)!));
+  })
+  .patch("/rules/:id", async (c) => {
+    const user = c.get("user");
+    const { enabled } = z.object({ enabled: z.boolean() }).parse(await c.req.json());
+    run("UPDATE mail_rules SET enabled = ? WHERE id = ? AND user_id = ?", enabled ? 1 : 0, Number(c.req.param("id")), user.id);
+    return c.json({ ok: true });
+  })
+  .delete("/rules/:id", (c) => {
+    run("DELETE FROM mail_rules WHERE id = ? AND user_id = ?", Number(c.req.param("id")), c.get("user").id);
+    return c.json({ ok: true });
+  })
+  /** Run a rule on the mails in the inbox now. */
+  .post("/rules/:id/run", async (c) => {
+    const n = await rules.runOnInbox(c.get("user").id, Number(c.req.param("id")));
+    return c.json({ ok: true, count: n });
   })
 
   // ---- Contacts ----------------------------------------------------------------------

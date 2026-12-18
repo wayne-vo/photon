@@ -2,11 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import {
-  Archive, CheckSquare, Copy, CornerUpRight, FolderInput, Inbox, Reply, ReplyAll, UserSearch, ListFilter, Mail, MailOpen, Menu as MenuIcon, PenSquare, Pencil, RefreshCw, RotateCw, Search, Send, Settings, Star, Trash2, X,
+  Archive, CheckSquare, Copy, Filter, CornerUpRight, FolderInput, Inbox, Reply, ReplyAll, UserSearch, ListFilter, Mail, MailOpen, Menu as MenuIcon, PenSquare, Pencil, RefreshCw, RotateCw, Search, Send, Settings, Star, Trash2, X,
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { errorMessage, useT, type MessageKey } from "@/lib/i18n";
-import { boxPath, invalidateMail, type MessageBody, useAccounts, useMessageList, useOverview, type MessageSummary } from "@/lib/mail";
+import { boxPath, DRAG_MIME, invalidateMail, type DragMails, type MessageBody, useAccounts, useMessageList, useOverview, type MessageSummary } from "@/lib/mail";
 import { openCompose, draftFrom, forwardFrom, replyFrom } from "@/lib/compose";
 import { usePref } from "@/lib/prefs";
 import { contextMenu, useMenu } from "@/components/Menu";
@@ -121,6 +121,7 @@ function EmptyMailboxes() {
 
 function ListPane({ box, activeId, onOpen, onMenu }: { box: string; activeId: number | null; onOpen: (id: number) => void; onMenu?: () => void }) {
   const { t, locale } = useT();
+  const navigate = useNavigate();
   const qc = useQueryClient();
   const overview = useOverview();
   const accounts = useAccounts();
@@ -233,6 +234,11 @@ function ListPane({ box, activeId, onOpen, onMenu }: { box: string; activeId: nu
             { label: t("menu.mailsFrom"), icon: <UserSearch />, separator: true, onClick: () => setQ(m.from) },
             { label: t("common.copyAddress"), icon: <Copy />, onClick: () => void copyText(m.from, () => toast({ text: t("common.copied") })) },
             ...personExtras({ name: m.fromName, address: m.from }),
+            {
+              label: t("rules.forSender"),
+              icon: <Filter />,
+              onClick: () => navigate("/settings/rules", { state: { prefill: { name: m.fromName || m.from, conditions: [{ field: "from", op: "contains", value: m.from }], actions: { read: false } } } }),
+            },
           ]),
       { label: t("mail.select"), icon: <CheckSquare />, separator: true, onClick: () => toggle(m.id, false) },
     ]);
@@ -374,6 +380,18 @@ function ListPane({ box, activeId, onOpen, onMenu }: { box: string; activeId: nu
                 onSwipeLeft={async () => act(await threadIds([m.id]), "archive", t("mail.done.archived"))}
                 onSwipeRight={async () => act(await threadIds([m.id]), m.unreadCount ? "seen" : "unseen", m.unreadCount ? t("mail.done.read") : t("mail.done.unread"))}
                 onContext={(x, y) => rowMenu(m, x, y)}
+                onDragStart={(e) => {
+                  // Several selected mails move together; else the dragged one.
+                  const rows = (selected.has(m.id) ? messages.filter((x) => selected.has(x.id)) : [m]).map((x) => ({ id: x.id, accountId: x.accountId, count: x.count }));
+                  e.dataTransfer.setData(DRAG_MIME, JSON.stringify({ rows, threads } satisfies DragMails));
+                  e.dataTransfer.effectAllowed = "move";
+                  const ghost = document.createElement("div");
+                  ghost.textContent = rows.length > 1 ? t("mail.selected", { n: rows.length }) : m.subject || t("mail.noSubject");
+                  ghost.className = "fixed -top-40 left-0 max-w-[260px] truncate rounded-xl bg-accent px-3 py-1.5 text-[13px] font-semibold text-white shadow-float";
+                  document.body.appendChild(ghost);
+                  e.dataTransfer.setDragImage(ghost, 12, 12);
+                  window.setTimeout(() => ghost.remove(), 0);
+                }}
               />
             ))}
             <LoadMore active={!!list.hasNextPage && !list.isFetchingNextPage} onMore={() => void list.fetchNextPage()} />

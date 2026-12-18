@@ -12,6 +12,7 @@ export interface Identity {
   email: string;
   name: string;
   isDefault: boolean;
+  signature: string;
 }
 
 export interface Account {
@@ -125,6 +126,7 @@ export interface MessageBody {
   unsubscribe: string | null;
   contact: { vip: boolean; blocked: boolean; images: boolean };
   mailer: string | null;
+  warnings: { kind: "name_address" | "brand" | "reply_to" | "links"; detail: string }[];
 }
 
 export type Action = "seen" | "unseen" | "flag" | "unflag" | "archive" | "delete" | "purge" | "spam" | "notSpam" | "inbox" | "move" | "mute" | "unmute";
@@ -362,4 +364,26 @@ export function accountName(a: Pick<Account, "id" | "label" | "email" | "provide
   const p = PROVIDER_NAMES[a.provider];
   if (p && !all?.some((o) => o.id !== a.id && o.provider === a.provider)) return p;
   return a.email;
+}
+
+// ---- Drag & drop of mails onto folders -------------------------------------------------------
+
+export const DRAG_MIME = "application/x-photon-mails";
+export interface DragMails {
+  rows: { id: number; accountId: number; count: number }[];
+  threads: boolean;
+}
+/** A list row stands for its whole conversation in threaded lists (own sent mails stay put). */
+export async function expandThreadIds(rows: DragMails["rows"], threads: boolean) {
+  const out = new Map<number, number>();
+  for (const r of rows) {
+    if (!threads || r.count <= 1) {
+      out.set(r.id, r.accountId);
+      continue;
+    }
+    const th = await api<{ messages: MessageSummary[] }>(`/mail/threads/${r.id}`).catch(() => null);
+    for (const m of th?.messages.filter((x) => !["sent", "drafts"].includes(x.role)) ?? []) out.set(m.id, m.accountId);
+    if (!th) out.set(r.id, r.accountId);
+  }
+  return out;
 }

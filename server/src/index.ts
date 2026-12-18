@@ -21,6 +21,7 @@ import * as sync from "./mail/sync.js";
 import * as send from "./mail/send.js";
 import "./mail/disposable.js";
 import * as push from "./mail/push.js";
+import * as rules from "./mail/rules.js";
 
 const app = new Hono<AppEnv>();
 
@@ -89,6 +90,7 @@ if (fs.existsSync(indexFile)) {
 serve({ fetch: app.fetch, port: config.port, hostname: config.host, serverOptions: { requestTimeout: 0 } }, (info) => {
   send.setup();
   push.setup();
+  rules.setup();
   sync.startAll();
   dav.onChange((userId) => sync.emit({ type: "dav", userId }));
   dav.startAll();
