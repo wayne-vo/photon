@@ -346,3 +346,19 @@ export function listDate(ts: number, locale: string, now = new Date()) {
 export function newDraftId() {
   return Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("");
 }
+
+const PROVIDER_NAMES: Record<string, string> = {
+  icloud: "iCloud", gmail: "Gmail", outlook: "Outlook", gmx: "GMX", webde: "WEB.DE", tonline: "T-Online", yahoo: "Yahoo",
+  ionos: "IONOS", strato: "Strato", posteo: "Posteo", mailbox: "mailbox.org",
+};
+
+/**
+ * The short name of a mailbox: its own label, else the provider ("iCloud"), else the address.
+ * With several mailboxes of the same provider and no label, the address keeps them apart.
+ */
+export function accountName(a: Pick<Account, "id" | "label" | "email" | "provider">, all?: Pick<Account, "id" | "provider">[]) {
+  if (a.label.trim()) return a.label.trim();
+  const p = PROVIDER_NAMES[a.provider];
+  if (p && !all?.some((o) => o.id !== a.id && o.provider === a.provider)) return p;
+  return a.email;
+}

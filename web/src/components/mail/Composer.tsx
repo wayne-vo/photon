@@ -7,7 +7,7 @@ import {
 import { api, ApiError } from "@/lib/api";
 import { closeCompose, openCompose, useCompose, type ComposeAttachment, type ComposeState } from "@/lib/compose";
 import { errorMessage, useT } from "@/lib/i18n";
-import { invalidateMail, useAccounts, type Account, type Person } from "@/lib/mail";
+import { accountName, invalidateMail, useAccounts, type Account, type Person } from "@/lib/mail";
 import { usePref } from "@/lib/prefs";
 import { formatBytes } from "@/lib/format";
 import { toast } from "@/components/Toast";
@@ -149,7 +149,7 @@ function Toolbar({ exec }: { exec: (cmd: string, arg?: string) => void }) {
 function senders(accounts: Account[]) {
   return accounts
     .filter((a) => a.enabled && a.provider !== "disposable")
-    .flatMap((a) => a.identities.map((i) => ({ accountId: a.id, email: i.email, name: i.name || a.name, isDefault: i.isDefault, color: a.color, label: a.label || a.email })));
+    .flatMap((a) => a.identities.map((i) => ({ accountId: a.id, email: i.email, name: i.name || a.name, isDefault: i.isDefault, color: a.color, label: accountName(a, accounts) })));
 }
 
 function laterOptions(t: ReturnType<typeof useT>["t"]) {

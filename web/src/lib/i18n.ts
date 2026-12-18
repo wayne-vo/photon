@@ -1,9 +1,11 @@
 import { createContext, useContext } from "react";
 import type { Locale } from "./api";
 import { mailDe, mailEn } from "./i18n-mail";
+import { extraDe, extraEn } from "./i18n-extra";
 
 const de = {
   ...mailDe,
+  ...extraDe,
   "app.name": "Photon",
   "app.tagline": "Alle Postfächer an einem Ort.",
 
@@ -199,6 +201,7 @@ export type MessageKey = keyof typeof de;
 
 const en: Record<MessageKey, string> = {
   ...mailEn,
+  ...extraEn,
   "app.name": "Photon",
   "app.tagline": "All your mailboxes in one place.",
 
