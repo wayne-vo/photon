@@ -41,6 +41,8 @@ Intersphere (wayne-vo/intersphere); the mail ideas come from Stephan Baartz's "P
     with the white glider `public/icons/logo-white.svg`.
   - Main sections: Heute (`/today`, optional start page), Mail, Kalender, Aufgaben, Kontakte (phones: contacts under "Mehr"). `lib/dialogs.ts` opens the event/task dialog from anywhere (`<DialogHost />`), `SenderCard.tsx` the sender card. Mails sent without a connection wait in `lib/offlineOutbox.ts` (localStorage) and go out on `online`.
   - The reader steps through the list the user saw (`lib/listOrder.ts`); after delete/archive it shows the next mail.
+  - Mail columns (computer/iPad): widths dragged at the borders (`components/mail/ColumnDivider.tsx`, localStorage `photon.mail.cols`, double click resets, the reader keeps ≥ 380 px); the mailbox column hides when dragged shut. The overview group (All inboxes, Today, …) in `MailboxNav` folds away (`photon.nav.smart`).
+  - Scrollbars are hidden until used (`lib/scrollbars.ts` + `.sb-show` in index.css): visible while scrolling and when the pointer is at the edge. Don't add per-element scrollbar styles.
   - Claude in the UI: `lib/ai.ts`, `components/ai/*` (summary card, composer bar, tidy-up dialog), `pages/claude` (assistant),
     `pages/settings/Claude.tsx`. New features: think about what Claude could add, and give it a right-click entry where it fits.
   - Pages are lazy-loaded in `App.tsx`. Errors inside a page must never blank the whole app: pages render inside `ErrorBoundary` (Shell). Stale lazy chunks after an update trigger one automatic reload.

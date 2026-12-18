@@ -17,6 +17,7 @@ export function MailFrame({ html, styles, darken }: { html: string; styles: stri
 <base target="_blank">
 <style>
 html,body{margin:0;padding:0;background:#fff;color:#111;}
+html{scrollbar-width:none;}::-webkit-scrollbar{display:none;}
 body{font:15px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",system-ui,sans-serif;padding:4px 2px;overflow-wrap:anywhere;word-break:break-word;}
 img{max-width:100%;height:auto;}
 img[data-gone]{display:none;}
