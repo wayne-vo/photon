@@ -15,7 +15,7 @@ import { copyText } from "@/components/Menu";
 import { Button, Spinner, cn } from "@/components/ui";
 import { MailboxNav, folderName } from "@/components/mail/MailboxNav";
 import { LoadMore, MessageRow } from "@/components/mail/MessageList";
-import { personExtras, Reader, useActionWithUndo } from "@/components/mail/Reader";
+import { mailToItems, personExtras, Reader, useActionWithUndo } from "@/components/mail/Reader";
 import { NewFolderDialog } from "@/components/mail/FolderDialog";
 
 const BOX_TITLE: Record<string, MessageKey> = {
@@ -240,6 +240,7 @@ function ListPane({ box, activeId, onOpen, onMenu }: { box: string; activeId: nu
               onClick: () => navigate("/settings/rules", { state: { prefill: { name: m.fromName || m.from, conditions: [{ field: "from", op: "contains", value: m.from }], actions: { read: false } } } }),
             },
           ]),
+      ...mailToItems(t, m),
       { label: t("mail.select"), icon: <CheckSquare />, separator: true, onClick: () => toggle(m.id, false) },
     ]);
   };

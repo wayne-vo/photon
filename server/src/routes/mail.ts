@@ -15,6 +15,8 @@ import { baseDomain, fetchImage, oneClickUnsubscribe, prepareHtml } from "../mai
 import { htmlToText } from "../mail/text.js";
 import { searchAddresses } from "./dav.js";
 import * as rules from "../mail/rules.js";
+import * as dav from "../dav/sync.js";
+import { inviteForCalendar, inviteReply, parseInvite } from "../dav/ical.js";
 
 // ---------- helpers ----------
 const area = z.enum(["private", "work"]);
@@ -49,6 +51,7 @@ function ownIds(userId: string, ids: number[]) {
 }
 
 interface MessageRow {
+  structure?: string;
   id: number;
   account_id: number;
   folder_id: number;
@@ -242,6 +245,51 @@ function phishingHints(userId: string, m: MessageRow, misleading: { shown: strin
   if (replyDomain && baseDomain(replyDomain) !== baseDomain(fromDomain) && !m.list_info && !known) out.push({ kind: "reply_to", detail: m.reply_to });
   if (misleading.length) out.push({ kind: "links", detail: misleading.map((x) => `${x.shown} → ${x.target}`).join(", ") });
   return out;
+}
+
+
+// ---------- invitations (.ics in mails) ----------
+const inviteCache = new Map<number, string | null>();
+/** The iCalendar text of an invitation in this mail, if there is one. */
+async function inviteText(m: MessageRow, atts: sync.Part[]) {
+  if (inviteCache.has(m.id)) return inviteCache.get(m.id)!;
+  let text: string | null = null;
+  const st = sync.parts(JSON.parse(m.structure || "{}"));
+  const part = st.calendar?.part ?? atts.find((a) => /^(text\/calendar|application\/ics)$/i.test(a.type) || /\.ics$/i.test(a.name))?.part;
+  if (part) {
+    const buf = await sync.part(m.id, part);
+    // Line ends vary in the wild (CR CR LF from some gateways).
+    if (buf.length < 512 * 1024) text = buf.toString("utf8").replace(/\r*\n/g, "\r\n");
+  }
+  if (inviteCache.size > 300) inviteCache.delete(inviteCache.keys().next().value!);
+  inviteCache.set(m.id, text);
+  return text;
+}
+function myAddresses(userId: string) {
+  return all<{ email: string; name: string }>("SELECT i.email, i.name FROM identities i JOIN accounts a ON a.id = i.account_id WHERE a.user_id = ?", userId).map((x) => ({
+    email: x.email.toLowerCase(),
+    name: x.name,
+  }));
+}
+async function inviteInfo(userId: string, m: MessageRow, atts: sync.Part[]) {
+  const text = await inviteText(m, atts);
+  if (!text) return null;
+  const inv = parseInvite(text);
+  if (!inv || !inv.uid) return null;
+  const mine = myAddresses(userId).map((x) => x.email);
+  const me = inv.attendees.find((a) => mine.includes(a.email.toLowerCase()));
+  const saved = one<{ id: number; collection_id: number; data: string }>(
+    `SELECT e.id, e.collection_id, e.data FROM dav_events e JOIN dav_collections c ON c.id = e.collection_id JOIN dav_sources s ON s.id = c.source_id WHERE s.user_id = ? AND e.uid = ? LIMIT 1`,
+    userId, inv.uid,
+  );
+  const savedMe = saved ? parseInvite(saved.data)?.attendees.find((a) => mine.includes(a.email.toLowerCase())) : undefined;
+  return {
+    ...inv,
+    myStatus: (savedMe?.status || me?.status || "").toUpperCase(),
+    iAmOrganizer: !!inv.organizer && mine.includes(inv.organizer.email.toLowerCase()),
+    savedEventId: saved?.id ?? null,
+    savedCollectionId: saved?.collection_id ?? null,
+  };
 }
 
 // ---------- undo ----------
@@ -738,6 +786,7 @@ export const mailRoutes = new Hono<AppEnv>()
       contact: { vip: !!contact?.vip, blocked: !!contact?.blocked, images: !!contact?.images },
       mailer: headers["x-mailer"] || null,
       warnings: phishingHints(user.id, m, prepared?.misleading ?? []),
+      invite: await inviteInfo(user.id, m, atts).catch((e) => (console.warn(`[photon] invite ${m.id}: ${(e as Error).message}`), null)),
     });
   })
 
@@ -917,6 +966,56 @@ export const mailRoutes = new Hono<AppEnv>()
         )
       : [];
     return c.json({ messages: rows.map(publicMessage) });
+  })
+
+  /** Answer an invitation: keep it in a calendar and tell the organizer; or remove a cancelled one. */
+  .post("/messages/:id/invite", async (c) => {
+    const user = c.get("user");
+    const m = myMessage(user.id, Number(c.req.param("id")));
+    const b = z
+      .object({ response: z.enum(["ACCEPTED", "TENTATIVE", "DECLINED", "REMOVE"]), collectionId: z.number().int().optional(), reply: z.boolean().default(true) })
+      .parse(await c.req.json());
+    const atts = JSON.parse((await sync.body(m.id)).attachments || "[]") as sync.Part[];
+    const text = await inviteText(m, atts);
+    const inv = text ? parseInvite(text) : null;
+    if (!text || !inv) throw new HTTPException(404, { message: "not_found" });
+    const saved = one<{ id: number; collection_id: number }>(
+      `SELECT e.id, e.collection_id FROM dav_events e JOIN dav_collections c ON c.id = e.collection_id JOIN dav_sources s ON s.id = c.source_id WHERE s.user_id = ? AND e.uid = ? LIMIT 1`,
+      user.id, inv.uid,
+    );
+    if (b.response === "REMOVE" || b.response === "DECLINED") {
+      if (saved) await dav.deleteEvent(saved.id);
+    } else {
+      const target = b.collectionId ?? saved?.collection_id;
+      if (!target) throw new HTTPException(400, { message: "no_calendar" });
+      if (!one("SELECT 1 FROM dav_collections c JOIN dav_sources s ON s.id = c.source_id WHERE c.id = ? AND s.user_id = ?", target, user.id)) throw new HTTPException(404, { message: "not_found" });
+      const mine = myAddresses(user.id);
+      if (saved && saved.collection_id !== target) await dav.deleteEvent(saved.id);
+      await dav.putRawEvent(target, inv.uid, inviteForCalendar(text, mine.map((x) => x.email), b.response));
+    }
+    // Tell the organizer (not for a cancellation, not for my own invitations).
+    if (b.reply && b.response !== "REMOVE" && inv.method === "REQUEST" && inv.organizer?.email) {
+      const mine = myAddresses(user.id);
+      const meAtt = inv.attendees.find((a) => mine.some((x) => x.email === a.email.toLowerCase()));
+      const me = meAtt ? { email: meAtt.email, name: mine.find((x) => x.email === meAtt.email.toLowerCase())?.name || meAtt.name } : null;
+      if (me && !mine.some((x) => x.email === inv.organizer!.email.toLowerCase())) {
+        const label = { ACCEPTED: "Zugesagt", TENTATIVE: "Mit Vorbehalt", DECLINED: "Abgesagt" }[b.response];
+        send.enqueue(
+          user.id,
+          {
+            accountId: m.account_id,
+            from: me.email,
+            to: [{ address: inv.organizer.email, name: inv.organizer.name }],
+            subject: `${label}: ${inv.summary}`,
+            text: `${label}: ${inv.summary}`,
+            icalEvent: { method: "REPLY", content: inviteReply(text, me, b.response) },
+            kind: "new",
+          },
+          now(),
+        );
+      }
+    }
+    return c.json({ ok: true });
   })
 
   // ---- Rules --------------------------------------------------------------------------

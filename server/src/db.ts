@@ -320,6 +320,25 @@ const migrations: string[] = [
   );
   CREATE INDEX mail_rules_user ON mail_rules(user_id, position);
   `,
+  // 5: tasks (VTODO in CalDAV lists)
+  `
+  CREATE TABLE dav_todos (
+    id INTEGER PRIMARY KEY,
+    collection_id INTEGER NOT NULL REFERENCES dav_collections(id) ON DELETE CASCADE,
+    href TEXT NOT NULL,
+    etag TEXT NOT NULL DEFAULT '',
+    uid TEXT NOT NULL DEFAULT '',
+    data TEXT NOT NULL,
+    summary TEXT NOT NULL DEFAULT '',
+    due INTEGER,
+    due_all_day INTEGER NOT NULL DEFAULT 0,
+    done INTEGER NOT NULL DEFAULT 0,
+    done_at INTEGER,
+    priority INTEGER NOT NULL DEFAULT 0,
+    UNIQUE (collection_id, href)
+  );
+  CREATE INDEX dav_todos_due ON dav_todos(collection_id, done, due);
+  `,
 ];
 
 function migrate() {

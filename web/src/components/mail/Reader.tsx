@@ -2,17 +2,19 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   Archive, BellOff, Bell, ChevronLeft, ChevronDown, ChevronUp, Code2, CornerUpLeft, CornerUpRight, Download, Eye, FileText, FolderInput, Image as ImageIcon,
-  Mail, MailOpen, MoreHorizontal, Printer, Clock, AlarmClockOff, Reply, ReplyAll, ShieldAlert, ShieldOff, Star, Trash2, Undo2, UserX, MailX, Copy, PenSquare, ExternalLink,
+  Mail, MailOpen, MoreHorizontal, Printer, Clock, AlarmClockOff, Reply, ReplyAll, ShieldAlert, ShieldOff, Star, Trash2, Undo2, UserX, MailX, Copy, PenSquare, ExternalLink, CalendarPlus, ListTodo,
 } from "lucide-react";
 import { api } from "@/lib/api";
-import { useT, errorMessage } from "@/lib/i18n";
+import { useT, errorMessage, type T } from "@/lib/i18n";
 import {
-  accountName, invalidateMail, undo as undoAction, useAccounts, useMailAction, useMessageBody, useOverview, useThread, displayName,
+  accountName, boxPath, invalidateMail, undo as undoAction, useAccounts, useMailAction, useMessageBody, useOverview, useThread, displayName,
   type Action, type MessageBody, type MessageSummary,
 } from "@/lib/mail";
 import { draftFrom, forwardFrom, openCompose, replyFrom, textToHtml, signatureHtml } from "@/lib/compose";
 import { formatBytes } from "@/lib/format";
 import { contextMenu, copyText, useMenu, type MenuItem } from "@/components/Menu";
+import { openDialog } from "@/lib/dialogs";
+import { InviteCard } from "./InviteCard";
 import { toast } from "@/components/Toast";
 import { Button, Spinner, cn } from "@/components/ui";
 import { MailFrame, TextBody } from "./MailFrame";
@@ -102,6 +104,25 @@ function Attachments({ body }: { body: MessageBody }) {
   );
 }
 
+/** "As event" / "As task" for a mail (right click on the mail, the list row, the "…" menu). */
+export function mailToItems(tr: T, m: MessageSummary, b?: MessageBody | null): MenuItem[] {
+  const text = `${tr("mail.fromMail", { name: m.fromName || m.from })}\n${(b?.text || m.preview || "").slice(0, 1500)}`;
+  const url = `${window.location.origin}${boxPath("inbox", m.id)}`;
+  return [
+    {
+      label: tr("mail.asEvent"),
+      icon: <CalendarPlus />,
+      separator: true,
+      onClick: () => {
+        const d = new Date();
+        d.setHours(d.getHours() + 1, 0, 0, 0);
+        openDialog({ kind: "event", target: { mode: "new", start: d.getTime(), summary: m.subject, description: `${text}\n\n${url}` } });
+      },
+    },
+    { label: tr("mail.asTask"), icon: <ListTodo />, onClick: () => openDialog({ kind: "task", target: { summary: m.subject, description: text, url } }) },
+  ];
+}
+
 /** Extra entries for a person's right-click menu (contacts hook in here). */
 export let personExtras: (p: { name: string; address: string }) => MenuItem[] = () => [];
 export function setPersonExtras(fn: typeof personExtras) {
@@ -165,6 +186,7 @@ function MessageCard({ summary, expanded, onToggle, onReply }: { summary: Messag
           },
           { label: t("menu.copySubject"), icon: <Copy />, onClick: () => void copyText(m.subject, () => toast({ text: t("common.copied") })) },
           { label: t("mail.source"), icon: <Code2 />, onClick: () => window.open(`/api/mail/messages/${m.id}/source`, "_blank") },
+          ...mailToItems(t, m, b),
         ]
       : [];
   return (
@@ -215,6 +237,8 @@ function MessageCard({ summary, expanded, onToggle, onReply }: { summary: Messag
           )}
         </div>
       </header>
+
+      {b?.invite && <InviteCard messageId={m.id} invite={b.invite} />}
 
       {b && b.warnings?.length > 0 && !own && (
         <div className="mt-3 rounded-2xl border border-danger/30 bg-danger-soft p-3 text-[13.5px]">

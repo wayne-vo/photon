@@ -332,3 +332,193 @@ export function alarmMinutes(text: string): number | null {
   }
   return null;
 }
+
+// ---- tasks (VTODO) -----------------------------------------------------------------------
+
+export interface TodoFields {
+  uid: string;
+  summary: string;
+  description: string;
+  due: number | null;
+  dueAllDay: boolean;
+  done: boolean;
+  doneAt: number | null;
+  /** 0 none, 1 high … 9 low (iCalendar). */
+  priority: number;
+  url: string;
+}
+
+export function parseTodoObject(text: string): TodoFields | null {
+  let cal: ICAL.Component;
+  try {
+    cal = parseComp(text);
+  } catch {
+    return null;
+  }
+  const t = cal.getFirstSubcomponent("vtodo");
+  if (!t) return null;
+  const due = (t.getFirstPropertyValue("due") ?? t.getFirstPropertyValue("dtstart")) as ICAL.Time | null;
+  const status = String(t.getFirstPropertyValue("status") ?? "").toUpperCase();
+  const completed = t.getFirstPropertyValue("completed") as ICAL.Time | null;
+  return {
+    uid: String(t.getFirstPropertyValue("uid") ?? ""),
+    summary: String(t.getFirstPropertyValue("summary") ?? ""),
+    description: String(t.getFirstPropertyValue("description") ?? ""),
+    due: due ? timeToMs(due, tzidOf(t, t.hasProperty("due") ? "due" : "dtstart")) : null,
+    dueAllDay: !!due?.isDate,
+    done: status === "COMPLETED" || !!completed,
+    doneAt: completed ? timeToMs(completed, null) : null,
+    priority: Number(t.getFirstPropertyValue("priority") ?? 0) || 0,
+    url: String(t.getFirstPropertyValue("url") ?? ""),
+  };
+}
+
+export interface TodoInput {
+  summary: string;
+  description: string;
+  due: number | null;
+  dueAllDay: boolean;
+  priority: number;
+  done: boolean;
+  url?: string;
+}
+
+function applyTodo(t: ICAL.Component, i: TodoInput) {
+  setText(t, "summary", i.summary);
+  setText(t, "description", i.description);
+  if (i.url !== undefined) setText(t, "url", i.url);
+  t.removeAllProperties("due");
+  if (i.due !== null) {
+    const p = new ICAL.Property("due", t);
+    p.setValue(i.dueAllDay ? dateOnly(i.due) : utcTime(i.due));
+    t.addProperty(p);
+    // A start after the new due date would make the task invalid.
+    const st = t.getFirstPropertyValue("dtstart") as ICAL.Time | null;
+    if (st && timeToMs(st, tzidOf(t, "dtstart")) > i.due) t.removeAllProperties("dtstart");
+  }
+  t.removeAllProperties("priority");
+  if (i.priority) t.addPropertyWithValue("priority", i.priority);
+  setDone(t, i.done);
+  stamp(t);
+}
+
+function setDone(t: ICAL.Component, done: boolean) {
+  const was = String(t.getFirstPropertyValue("status") ?? "").toUpperCase() === "COMPLETED" || t.hasProperty("completed");
+  if (done === was) return;
+  t.removeAllProperties("status");
+  t.removeAllProperties("completed");
+  t.removeAllProperties("percent-complete");
+  if (done) {
+    t.addPropertyWithValue("status", "COMPLETED");
+    t.addPropertyWithValue("completed", utcTime(Date.now()));
+    t.addPropertyWithValue("percent-complete", 100);
+  } else t.addPropertyWithValue("status", "NEEDS-ACTION");
+}
+
+export function newTodoObject(uid: string, i: TodoInput) {
+  const cal = new ICAL.Component(["vcalendar", [], []]);
+  cal.updatePropertyWithValue("prodid", "-//Photon//Tasks//EN");
+  cal.updatePropertyWithValue("version", "2.0");
+  const t = new ICAL.Component("vtodo");
+  t.updatePropertyWithValue("uid", uid);
+  t.updatePropertyWithValue("created", utcTime(Date.now()));
+  t.updatePropertyWithValue("status", "NEEDS-ACTION");
+  applyTodo(t, i);
+  cal.addSubcomponent(t);
+  return cal.toString() + "\r\n";
+}
+
+export function updateTodoObject(text: string, i: Partial<TodoInput>) {
+  const cal = parseComp(text);
+  const t = cal.getFirstSubcomponent("vtodo");
+  if (!t) throw new Error("no_todo");
+  const cur = parseTodoObject(text)!;
+  applyTodo(t, {
+    summary: i.summary ?? cur.summary, description: i.description ?? cur.description, due: i.due === undefined ? cur.due : i.due,
+    dueAllDay: i.dueAllDay ?? cur.dueAllDay, priority: i.priority ?? cur.priority, done: i.done ?? cur.done, url: i.url,
+  });
+  return cal.toString() + "\r\n";
+}
+
+// ---- invitations (iTIP) ----------------------------------------------------------------------
+
+export interface Invite {
+  method: string;
+  uid: string;
+  sequence: number;
+  summary: string;
+  location: string;
+  description: string;
+  start: number;
+  end: number;
+  allDay: boolean;
+  recurring: boolean;
+  organizer: { email: string; name: string } | null;
+  attendees: { email: string; name: string; status: string }[];
+}
+
+export function parseInvite(text: string): Invite | null {
+  let cal: ICAL.Component;
+  try {
+    cal = parseComp(text);
+  } catch {
+    return null;
+  }
+  const ev = cal.getAllSubcomponents("vevent").find((e) => !e.hasProperty("recurrence-id")) ?? cal.getFirstSubcomponent("vevent");
+  if (!ev) return null;
+  const f = readEvent(ev);
+  const org = ev.getFirstProperty("organizer");
+  return {
+    method: String(cal.getFirstPropertyValue("method") ?? "PUBLISH").toUpperCase(),
+    uid: f.uid,
+    sequence: Number(ev.getFirstPropertyValue("sequence") ?? 0) || 0,
+    summary: f.summary,
+    location: f.location,
+    description: f.description,
+    start: f.start,
+    end: f.end,
+    allDay: f.allDay,
+    recurring: ev.hasProperty("rrule"),
+    organizer: org ? { email: String(org.getFirstValue() ?? "").replace(/^mailto:/i, ""), name: String(org.getParameter("cn") ?? "") } : null,
+    attendees: f.attendees,
+  };
+}
+
+/** The invitation as a calendar object to keep: without METHOD, with my answer in my ATTENDEE line. */
+export function inviteForCalendar(text: string, me: string[], partstat: string) {
+  const cal = parseComp(text);
+  cal.removeAllProperties("method");
+  for (const ev of cal.getAllSubcomponents("vevent"))
+    for (const a of ev.getAllProperties("attendee")) {
+      const mail = String(a.getFirstValue() ?? "").replace(/^mailto:/i, "").toLowerCase();
+      if (me.includes(mail)) {
+        a.setParameter("partstat", partstat);
+        a.removeParameter("rsvp");
+      }
+    }
+  return cal.toString() + "\r\n";
+}
+
+/** METHOD:REPLY for the organizer. */
+export function inviteReply(text: string, me: { email: string; name: string }, partstat: string) {
+  const src = parseComp(text);
+  const ev = src.getAllSubcomponents("vevent").find((e) => !e.hasProperty("recurrence-id")) ?? src.getFirstSubcomponent("vevent")!;
+  const cal = new ICAL.Component(["vcalendar", [], []]);
+  cal.updatePropertyWithValue("prodid", "-//Photon//Calendar//EN");
+  cal.updatePropertyWithValue("version", "2.0");
+  cal.updatePropertyWithValue("method", "REPLY");
+  for (const tz of src.getAllSubcomponents("vtimezone")) cal.addSubcomponent(new ICAL.Component(tz.toJSON()));
+  const r = new ICAL.Component("vevent");
+  for (const name of ["uid", "sequence", "dtstart", "dtend", "duration", "summary", "organizer", "recurrence-id", "location"]) {
+    const p = ev.getFirstProperty(name);
+    if (p) r.addProperty(new ICAL.Property(p.toJSON()));
+  }
+  r.updatePropertyWithValue("dtstamp", utcTime(Date.now()));
+  const a = new ICAL.Property("attendee", r);
+  a.setValue(`mailto:${me.email}`);
+  if (me.name) a.setParameter("cn", me.name);
+  a.setParameter("partstat", partstat);
+  r.addProperty(a);
+  cal.addSubcomponent(r);
+  return cal.toString() + "\r\n";
+}

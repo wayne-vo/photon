@@ -1,11 +1,11 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { Link } from "react-router";
+import { Link, useNavigate } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { CalendarDays, ChevronLeft, ChevronRight, Copy, Eye, EyeOff, Pencil, Plus, RefreshCw, Settings, Trash2 } from "lucide-react";
 import { api } from "@/lib/api";
 import { errorMessage, useT } from "@/lib/i18n";
 import {
-  addDays, invalidateDav, localSpan, sameDay, startOfDay, startOfMonth, startOfWeek, useCollections, useDavSources, useEvents, type Occurrence,
+  addDays, invalidateDav, isEventCalendar, localSpan, sameDay, startOfDay, startOfMonth, startOfWeek, useCollections, useDavSources, useEvents, type Occurrence,
 } from "@/lib/dav";
 import { contextMenu, type MenuItem } from "@/components/Menu";
 import { toast } from "@/components/Toast";
@@ -13,6 +13,8 @@ import { Button, Segmented, Spinner, cn } from "@/components/ui";
 import { deleteOccurrence, EventDialog, type EventTarget } from "./EventDialog";
 
 type View = "month" | "week" | "list";
+/** The generated birthday calendar (contacts) – hidden like the others, by this id. */
+const BIRTHDAYS = -1;
 
 // Calendars hidden on this device (the server still syncs them).
 const HIDDEN_KEY = "photon.cal.hidden";
@@ -124,8 +126,11 @@ export function CalendarPage() {
     const from = startOfDay(cursor);
     return { from, to: addDays(from, 60) };
   }, [effView, cursor]);
-  const events = useEvents(range.from, range.to);
+  const events = useEvents(range.from, range.to, !hiddenIds.includes(BIRTHDAYS));
   const list = useMemo(() => (events.data ?? []).filter((e) => !hiddenIds.includes(e.collectionId)), [events.data, hiddenIds]);
+  const navigate = useNavigate();
+  /** Opens an entry: birthdays lead to the contact. */
+  const openOcc = (o: Occurrence) => (o.birthday && o.contactId ? navigate(`/contacts/${o.contactId}`) : setDialog({ mode: "view", occurrence: o }));
 
   const hasCalendars = (sources.data?.sources ?? []).some((s) => s.calendars);
   if (sources.data && !hasCalendars) {
@@ -170,9 +175,10 @@ export function CalendarPage() {
   };
 
   const eventMenu = (o: Occurrence): MenuItem[] => {
+    if (o.birthday) return [{ label: t("menu.showContact"), icon: <CalendarDays />, onClick: () => openOcc(o) }];
     const col = cols.list.find((c) => c.id === o.collectionId);
     return [
-      { label: t("cal.open"), icon: <CalendarDays />, onClick: () => setDialog({ mode: "view", occurrence: o }) },
+      { label: t("cal.open"), icon: <CalendarDays />, onClick: () => openOcc(o) },
       ...(col?.readOnly
         ? []
         : [
@@ -210,7 +216,7 @@ export function CalendarPage() {
       key={o.key}
       onClick={(e) => {
         e.stopPropagation();
-        setDialog({ mode: "view", occurrence: o });
+        openOcc(o);
       }}
       {...contextMenu(() => eventMenu(o))}
       className={cn("flex w-full min-w-0 items-center gap-1 truncate rounded-md px-1.5 text-left text-[12px] leading-[18px] font-semibold", o.allDay ? "text-white" : "hover:bg-surface-2")}
@@ -293,7 +299,7 @@ export function CalendarPage() {
   );
 
   const agendaRow = (o: Occurrence) => (
-    <button key={o.key} onClick={() => setDialog({ mode: "view", occurrence: o })} {...contextMenu(() => eventMenu(o))} className="flex w-full items-stretch gap-3 border-b border-line px-4 py-2.5 text-left hover:bg-surface-2">
+    <button key={o.key} onClick={() => openOcc(o)} {...contextMenu(() => eventMenu(o))} className="flex w-full items-stretch gap-3 border-b border-line px-4 py-2.5 text-left hover:bg-surface-2">
       <span className="w-1 shrink-0 rounded-full" style={{ background: o.color }} />
       <span className="w-14 shrink-0 text-[13px] text-muted tabular-nums">
         {o.allDay ? t("cal.allDayShort") : (
@@ -378,7 +384,7 @@ export function CalendarPage() {
           ) : effView === "month" ? (
             month()
           ) : effView === "week" ? (
-            <WeekView from={range.from} items={list} chip={chip} onSlot={newAt} onOpen={(o) => setDialog({ mode: "view", occurrence: o })} eventMenu={eventMenu} dayMenu={dayMenu} />
+            <WeekView from={range.from} items={list} chip={chip} onSlot={newAt} onOpen={openOcc} eventMenu={eventMenu} dayMenu={dayMenu} />
           ) : (
             agenda()
           )}
@@ -478,15 +484,17 @@ function CalendarList() {
   const qc = useQueryClient();
   const s = useDavSources();
   const hiddenIds = useHidden();
-  const sources = (s.data?.sources ?? []).filter((x) => x.calendars);
-  const all = sources.flatMap((x) => x.collections.filter((c) => c.type === "calendar" && c.enabled));
+  const sources = (s.data?.sources ?? []).filter((x) => x.calendars && x.collections.some((c) => isEventCalendar(c) && c.enabled));
+  const all = sources.flatMap((x) => x.collections.filter((c) => isEventCalendar(c) && c.enabled));
+  const hasContacts = (s.data?.sources ?? []).some((x) => x.contacts);
+  const bdVisible = !hiddenIds.includes(BIRTHDAYS);
   return (
     <div className="space-y-4">
       {sources.map((src) => (
         <div key={src.id}>
           <div className="px-1.5 pb-1 text-[13px] font-bold text-muted">{src.label}</div>
           {src.collections
-            .filter((c) => c.type === "calendar" && c.enabled)
+            .filter((c) => isEventCalendar(c) && c.enabled)
             .map((c) => {
               const visible = !hiddenIds.includes(c.id);
               return (
@@ -524,6 +532,20 @@ function CalendarList() {
             })}
         </div>
       ))}
+      {hasContacts && (
+        <div>
+          <div className="px-1.5 pb-1 text-[13px] font-bold text-muted">{t("nav.contacts")}</div>
+          <button
+            onClick={() => setHidden(bdVisible ? [...hiddenIds, BIRTHDAYS] : hiddenIds.filter((x) => x !== BIRTHDAYS))}
+            className="flex h-9 w-full items-center gap-2.5 rounded-xl px-2 text-left text-[14px] font-semibold hover:bg-surface-2"
+          >
+            <span className="inline-flex size-4 shrink-0 items-center justify-center rounded-[5px] border-2" style={{ borderColor: "#db2777", background: bdVisible ? "#db2777" : "transparent" }}>
+              {bdVisible && <span className="text-[10px] leading-none text-white">✓</span>}
+            </span>
+            <span className={cn("min-w-0 flex-1 truncate", !bdVisible && "text-subtle")}>{t("cal.birthdays")}</span>
+          </button>
+        </div>
+      )}
       <Link to="/settings/dav" className="block px-2 text-[13px] font-semibold text-accent">{t("dav.manage")}</Link>
     </div>
   );
