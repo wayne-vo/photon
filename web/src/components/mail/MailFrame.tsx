@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { openCompose } from "@/lib/compose";
-import { handleLinkClicks } from "@/lib/links";
+import { rewriteLinks } from "@/lib/links";
 
 /**
  * An HTML mail in an iframe: no scripts (sandbox without allow-scripts + CSP), links open outside.
@@ -45,21 +44,9 @@ ${darken ? "html{filter:invert(1) hue-rotate(180deg);background:#fff;} img,video
         ro = new ResizeObserver(measure);
         ro.observe(d.body);
       }
-      // mailto: links open Photon's own composer.
-      d?.addEventListener("click", (ev) => {
-        const a = (ev.target as Element | null)?.closest?.("a[href^='mailto:' i]") as HTMLAnchorElement | null;
-        if (!a) return;
-        ev.preventDefault();
-        try {
-          const u = new URL(a.href);
-          const to = decodeURIComponent(u.pathname).split(",").filter(Boolean).map((address) => ({ name: "", address: address.trim().toLowerCase() }));
-          openCompose({ to, subject: u.searchParams.get("subject") ?? "", html: (u.searchParams.get("body") ?? "").replace(/</g, "&lt;").replace(/\n/g, "<br>") });
-        } catch {
-          /* malformed link */
-        }
-      });
-      // Web links go to the browser chosen in Mail settings (iPhone/iPad).
-      if (d) handleLinkClicks(d);
+      // Click listeners do not fire in a script-less iframe on WebKit, so the links themselves are rewritten:
+      // web links to the browser chosen in Mail settings (iPhone/iPad), mailto: to Photon's composer.
+      if (d) rewriteLinks(d);
       // Pictures change the height while they arrive.
       d?.querySelectorAll("img").forEach((img) => img.addEventListener("load", measure));
     };
@@ -75,7 +62,7 @@ ${darken ? "html{filter:invert(1) hue-rotate(180deg);background:#fff;} img,video
       ref={ref}
       title="mail"
       srcDoc={doc}
-      sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
+      sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-top-navigation-by-user-activation"
       referrerPolicy="no-referrer"
       className="block w-full rounded-xl border-0"
       style={{ height, background: darken ? "#111" : "#fff", colorScheme: "light" }}
