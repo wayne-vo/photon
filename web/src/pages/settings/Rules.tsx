@@ -11,7 +11,7 @@ import { askConfirm } from "@/components/Prompt";
 import { toast } from "@/components/Toast";
 import { Button, Card, Field, Input, Modal, PageHeader, Segmented, Toggle, cn } from "@/components/ui";
 
-type FieldName = "from" | "to" | "subject" | "text" | "any" | "list";
+type FieldName = "from" | "to" | "subject" | "text" | "any" | "list" | "ai";
 type Op = "contains" | "is" | "endsWith" | "startsWith" | "notContains";
 interface Condition {
   field: FieldName;
@@ -46,6 +46,7 @@ const FIELDS: { v: FieldName; k: MessageKey }[] = [
   { v: "text", k: "rules.field.text" },
   { v: "any", k: "rules.field.any" },
   { v: "list", k: "rules.field.list" },
+  { v: "ai", k: "rules.field.ai" },
 ];
 const OPS: { v: Op; k: MessageKey }[] = [
   { v: "contains", k: "rules.op.contains" },
@@ -63,7 +64,7 @@ function useRules() {
 
 function summary(t: ReturnType<typeof useT>["t"], r: RuleDraft, folders: Map<number, string>) {
   const cond = r.conditions
-    .map((c) => (c.field === "list" ? t("rules.field.list") : `${t(FIELDS.find((f) => f.v === c.field)!.k)} ${t(OPS.find((o) => o.v === c.op)!.k)} „${c.value}“`))
+    .map((c) => (c.field === "list" ? t("rules.field.list") : c.field === "ai" ? `✨ „${c.value}“` : `${t(FIELDS.find((f) => f.v === c.field)!.k)} ${t(OPS.find((o) => o.v === c.op)!.k)} „${c.value}“`))
     .join(r.match === "all" ? ` ${t("rules.and")} ` : ` ${t("rules.or")} `);
   const a = r.actions;
   const acts = [
@@ -147,7 +148,13 @@ function Editor({ initial, onClose }: { initial: RuleDraft; onClose: () => void 
               <select value={c.field} onChange={(e) => cond(i, { field: e.target.value as FieldName })} className="h-10 rounded-xl border border-line bg-surface-2 px-2 text-[14px]">
                 {FIELDS.map((f) => <option key={f.v} value={f.v}>{t(f.k)}</option>)}
               </select>
-              {c.field !== "list" && (
+              {c.field === "ai" && (
+                <div className="min-w-[200px] flex-1">
+                  <Input value={c.value} onChange={(e) => cond(i, { value: e.target.value })} className="h-10 w-full" placeholder={t("rules.aiPlaceholder")} />
+                  <p className="mt-1 px-1 text-[12px] text-subtle">{t("rules.aiHint")}</p>
+                </div>
+              )}
+              {c.field !== "list" && c.field !== "ai" && (
                 <>
                   <select value={c.op} onChange={(e) => cond(i, { op: e.target.value as Op })} className="h-10 rounded-xl border border-line bg-surface-2 px-2 text-[14px]">
                     {OPS.map((o) => <option key={o.v} value={o.v}>{t(o.k)}</option>)}

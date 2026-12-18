@@ -1,5 +1,5 @@
 import { NavLink, Navigate, Outlet, useLocation, useNavigate } from "react-router";
-import { BookUser, Camera, Filter, ChevronLeft, ChevronRight, Info, KeyRound, LogOut, Mail, Palette, SlidersHorizontal, User, Users } from "lucide-react";
+import { BookUser, Camera, Filter, Sparkles, ChevronLeft, ChevronRight, Info, KeyRound, LogOut, Mail, Palette, SlidersHorizontal, User, Users } from "lucide-react";
 import { useMe } from "@/lib/api";
 import { useT, type MessageKey } from "@/lib/i18n";
 import { MyAvatar, useLogout } from "@/components/Shell";
@@ -18,6 +18,7 @@ function useGroups() {
         { to: "mailboxes", key: "settings.mailboxes", icon: Mail, color: "#3b82f6" },
         { to: "mail", key: "settings.mail", icon: SlidersHorizontal, color: "#0891b2" },
         { to: "rules", key: "settings.rules", icon: Filter, color: "#d68a00" },
+        { to: "claude", key: "settings.claude", icon: Sparkles, color: "#c2410c" },
         { to: "dav", key: "settings.dav", icon: BookUser, color: "#0d9488" },
         { to: "security", key: "settings.security", icon: KeyRound, color: "#17a673" },
       ],
@@ -80,6 +81,11 @@ function PhoneApps() {
       <NavLink to="/contacts" className="flex h-14 items-center gap-3 px-4">
         <span className="inline-flex size-7 items-center justify-center rounded-lg bg-[#0d9488] text-white"><BookUser className="size-4" strokeWidth={2.2} /></span>
         <span className="flex-1 text-[15px] font-semibold">{t("nav.contacts")}</span>
+        <ChevronRight className="size-4 text-subtle" />
+      </NavLink>
+      <NavLink to="/claude" className="flex h-14 items-center gap-3 border-t border-line px-4">
+        <span className="inline-flex size-7 items-center justify-center rounded-lg bg-accent-gradient text-white"><Sparkles className="size-4" strokeWidth={2.2} /></span>
+        <span className="flex-1 text-[15px] font-semibold">{t("nav.claude")}</span>
         <ChevronRight className="size-4 text-subtle" />
       </NavLink>
     </div>

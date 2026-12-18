@@ -2,11 +2,14 @@
 // (move, archive, mark read, flag, delete). They run on the server, so they work while no app is open.
 import { all, one, run } from "../db.js";
 import * as sync from "./sync.js";
+import { settings as aiSettings } from "../ai/claude.js";
+import { matchCondition } from "../ai/features.js";
 
 export type Field = "from" | "to" | "subject" | "text" | "any";
 export type Op = "contains" | "is" | "endsWith" | "startsWith" | "notContains";
 export interface Condition {
-  field: Field | "list";
+  /** "ai": Claude decides whether the plain-language condition in value fits the mail. */
+  field: Field | "list" | "ai";
   op: Op;
   value: string;
 }
@@ -44,8 +47,12 @@ interface Facts {
   list: boolean;
 }
 
-function test(c: Condition, f: Facts) {
+/** Verdicts of Claude for "ai" conditions, keyed by condition text, decided before the rules run. */
+type AiVerdicts = Map<string, Set<number>>;
+
+function test(c: Condition, f: Facts, ai?: AiVerdicts) {
   if (c.field === "list") return f.list;
+  if (c.field === "ai") return !!ai?.get(c.value.trim())?.has(f.id);
   const v = c.value.trim().toLowerCase();
   if (!v) return false;
   const hay = (c.field === "any" ? [f.from, f.to, f.subject, f.text] : [f[c.field]]).map((x) => x.toLowerCase());
@@ -67,10 +74,44 @@ function test(c: Condition, f: Facts) {
   return c.op === "notContains" ? hay.every(one) : hay.some(one);
 }
 
-export function matches(rule: Pick<RuleRow, "match" | "conditions">, f: Facts) {
+export function matches(rule: Pick<RuleRow, "match" | "conditions">, f: Facts, ai?: AiVerdicts) {
   const conds = JSON.parse(rule.conditions) as Condition[];
   if (!conds.length) return false;
-  return rule.match === "any" ? conds.some((c) => test(c, f)) : conds.every((c) => test(c, f));
+  return rule.match === "any" ? conds.some((c) => test(c, f, ai)) : conds.every((c) => test(c, f, ai));
+}
+
+const hasAi = (r: Pick<RuleRow, "conditions">) => (JSON.parse(r.conditions) as Condition[]).some((c) => c.field === "ai" && c.value.trim());
+
+/**
+ * Asks Claude once per distinct "ai" condition. Without a key (or with Claude switched off) nothing matches.
+ * Only mails the cheaper conditions of an "all" rule let through are sent.
+ */
+async function aiVerdicts(userId: string, rules: RuleRow[], all: Facts[]): Promise<AiVerdicts> {
+  const out: AiVerdicts = new Map();
+  const s = aiSettings(userId);
+  if (!s.key || !s.config.enabled) return out;
+  for (const r of rules) {
+    if (!hasAi(r)) continue;
+    const conds = JSON.parse(r.conditions) as Condition[];
+    const plain = conds.filter((c) => c.field !== "ai");
+    const candidates = r.match === "all" && plain.length ? all.filter((f) => plain.every((c) => test(c, f))) : all;
+    for (const c of conds.filter((x) => x.field === "ai" && x.value.trim())) {
+      const key = c.value.trim();
+      const todo = candidates.filter((f) => !out.get(key)?.has(f.id)).map((f) => f.id);
+      for (let i = 0; i < todo.length; i += 40) {
+        try {
+          const hit = await matchCondition(userId, key, todo.slice(i, i + 40));
+          const set = out.get(key) ?? new Set<number>();
+          hit.forEach((id) => set.add(id));
+          out.set(key, set);
+        } catch (e) {
+          console.warn(`[photon] ai rule ${r.id}: ${(e as Error).message}`);
+          break;
+        }
+      }
+    }
+  }
+  return out;
 }
 
 function facts(ids: number[]): Facts[] {
@@ -100,9 +141,11 @@ export async function apply(userId: string, accountId: number, ids: number[], on
   const quiet = new Set<number>();
   if (!rules.length) return { quiet, count: 0 };
   const plan = new Map<number, { ids: number[]; a: Actions }>();
-  for (const f of facts(ids)) {
+  const list = facts(ids);
+  const ai = rules.some(hasAi) ? await aiVerdicts(userId, rules, list) : undefined;
+  for (const f of list) {
     for (const r of rules) {
-      if (!matches(r, f)) continue;
+      if (!matches(r, f, ai)) continue;
       const a = JSON.parse(r.actions) as Actions;
       const p = plan.get(r.id) ?? { ids: [], a };
       p.ids.push(f.id);
@@ -135,7 +178,9 @@ export async function runOnInbox(userId: string, ruleId: number) {
   let total = 0;
   const accounts = all<{ id: number }>(`SELECT id FROM accounts WHERE user_id = ?${rule.account_id ? " AND id = ?" : ""}`, userId, ...(rule.account_id ? [rule.account_id] : []));
   for (const a of accounts) {
-    const ids = all<{ id: number }>("SELECT m.id FROM messages m JOIN folders f ON f.id = m.folder_id WHERE m.account_id = ? AND f.role = 'inbox' ORDER BY m.date DESC LIMIT 3000", a.id).map((r) => r.id);
+    // With Claude in the rule only the newest 200 (each mail costs tokens).
+    const limit = hasAi(rule) ? 200 : 3000;
+    const ids = all<{ id: number }>(`SELECT m.id FROM messages m JOIN folders f ON f.id = m.folder_id WHERE m.account_id = ? AND f.role = 'inbox' ORDER BY m.date DESC LIMIT ${limit}`, a.id).map((r) => r.id);
     total += (await apply(userId, a.id, ids, ruleId)).count;
   }
   return total;

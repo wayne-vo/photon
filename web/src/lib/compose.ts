@@ -29,6 +29,8 @@ export interface ComposeState {
   kind: "new" | "reply" | "forward";
   /** A mail from a Drafts folder that this composer continues (removed after sending). */
   fromDraftMessage?: number;
+  /** Let Claude write the text right after opening (reply idea, "draft with Claude"). */
+  ai?: { instruction?: string };
 }
 
 let current: ComposeState | null = null;

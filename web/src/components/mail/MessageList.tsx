@@ -15,14 +15,23 @@ export function SenderAvatar({ name, address, className }: { name: string; addre
   );
 }
 
-/** Swipe on touch screens: right = read/unread, left = archive (or delete). */
-function useSwipe(onLeft: () => void, onRight: () => void) {
+export type SwipeKind = "delete" | "archive" | "read" | "flag" | "none";
+
+/**
+ * Swipe on touch screens. Rows carry `touch-action: pan-y`, so a sideways finger stays with the row
+ * (iOS would otherwise take the gesture and cancel it) while vertical scrolling still works.
+ * Far enough → the row flies out and the action runs.
+ */
+function useSwipe(onLeft: (() => void) | undefined, onRight: (() => void) | undefined) {
   const [dx, setDx] = useState(0);
-  const start = useRef<{ x: number; y: number; id: number; locked?: "x" | "y" } | null>(null);
+  const [flying, setFlying] = useState<0 | 1 | -1>(0);
+  const start = useRef<{ x: number; y: number; id: number; locked?: "x" | "y"; dx: number } | null>(null);
+  const width = useRef(360);
   const handlers = {
     onPointerDown: (e: RPointerEvent) => {
-      if (e.pointerType !== "touch") return;
-      start.current = { x: e.clientX, y: e.clientY, id: e.pointerId };
+      if (e.pointerType !== "touch" || flying) return;
+      start.current = { x: e.clientX, y: e.clientY, id: e.pointerId, dx: 0 };
+      width.current = (e.currentTarget as HTMLElement).offsetWidth || 360;
     },
     onPointerMove: (e: RPointerEvent) => {
       const s = start.current;
@@ -30,20 +39,33 @@ function useSwipe(onLeft: () => void, onRight: () => void) {
       const x = e.clientX - s.x;
       const y = e.clientY - s.y;
       if (!s.locked) {
-        if (Math.abs(x) > 10 && Math.abs(x) > Math.abs(y) * 1.4) {
+        if (Math.abs(x) > 8 && Math.abs(x) > Math.abs(y) * 1.2) {
           s.locked = "x";
           (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
         } else if (Math.abs(y) > 10) s.locked = "y";
       }
-      if (s.locked === "x") setDx(Math.max(-160, Math.min(140, x)));
+      if (s.locked === "x") {
+        const v = Math.max(onLeft ? -width.current : 0, Math.min(onRight ? width.current * 0.6 : 0, x));
+        s.dx = v;
+        setDx(v);
+      }
     },
     onPointerUp: () => {
       const s = start.current;
       start.current = null;
-      if (s?.locked === "x") {
-        if (dx < -90) onLeft();
-        else if (dx > 80) onRight();
+      const d = s?.dx ?? 0;
+      if (s?.locked === "x" && d < -Math.min(110, width.current * 0.3) && onLeft) {
+        // Flies out to the left, then the list drops it.
+        setFlying(-1);
+        setDx(-width.current);
+        window.setTimeout(onLeft, 180);
+        window.setTimeout(() => {
+          setFlying(0);
+          setDx(0);
+        }, 900);
+        return;
       }
+      if (s?.locked === "x" && d > 80 && onRight) onRight();
       setDx(0);
     },
     onPointerCancel: () => {
@@ -51,11 +73,29 @@ function useSwipe(onLeft: () => void, onRight: () => void) {
       setDx(0);
     },
   };
-  return { dx, handlers, swiping: () => !!start.current?.locked && start.current.locked === "x" };
+  return { dx, flying, handlers, swiping: () => start.current?.locked === "x" };
+}
+
+function SwipeBack({ kind, dx, unread, flagged }: { kind: SwipeKind; dx: number; unread: boolean; flagged: boolean }) {
+  const icon = {
+    delete: <Trash2 className="size-5" />,
+    archive: <Archive className="size-5" />,
+    read: unread ? <MailOpen className="size-5" /> : <Mail className="size-5" />,
+    flag: <Star className={cn("size-5", !flagged && "fill-white")} />,
+    none: null,
+  }[kind];
+  const bg = { delete: "bg-danger", archive: "bg-accent-2", read: "bg-accent", flag: "bg-[#f97316]", none: "bg-surface-2" }[kind];
+  return (
+    <div className={cn("absolute inset-0 flex items-center px-6 text-white", dx > 0 ? "justify-start" : "justify-end", bg)}>
+      <span style={{ transform: `scale(${Math.min(1.15, 0.7 + Math.abs(dx) / 260)})` }} className="transition-transform">
+        {icon}
+      </span>
+    </div>
+  );
 }
 
 export function MessageRow({
-  m, account, allAccounts, active, selected, selecting, showAccount, onOpen, onToggleSelect, onSwipeLeft, onSwipeRight, onContext, onDragStart,
+  m, account, allAccounts, active, selected, selecting, showAccount, onOpen, onToggleSelect, onSwipeLeft, onSwipeRight, swipeLeft = "delete", swipeRight = "read", onContext, onDragStart,
 }: {
   m: MessageSummary;
   account?: Account;
@@ -66,25 +106,24 @@ export function MessageRow({
   showAccount: boolean;
   onOpen: () => void;
   onToggleSelect: (shift: boolean) => void;
-  onSwipeLeft: () => void;
-  onSwipeRight: () => void;
+  onSwipeLeft?: () => void;
+  onSwipeRight?: () => void;
+  /** What the swipe does (icon and colour behind the row). */
+  swipeLeft?: SwipeKind;
+  swipeRight?: SwipeKind;
   onContext: (x: number, y: number) => void;
   /** Mouse/trackpad drag onto a folder. */
   onDragStart?: (e: React.DragEvent) => void;
 }) {
   const { t, locale } = useT();
-  const { dx, handlers, swiping } = useSwipe(onSwipeLeft, onSwipeRight);
+  const { dx, flying, handlers, swiping } = useSwipe(selecting || swipeLeft === "none" ? undefined : onSwipeLeft, selecting || swipeRight === "none" ? undefined : onSwipeRight);
   const ownSent = m.role === "sent" || m.role === "drafts";
   const who = ownSent ? (m.to[0] ? `${t("mail.to")} ${displayName(m.to[0])}` : t("mail.noRecipient")) : m.fromName || m.from;
   const unread = m.unreadCount > 0;
   const longPress = useRef<number | undefined>(undefined);
   return (
     <div className="relative overflow-hidden">
-      {dx !== 0 && (
-        <div className={cn("absolute inset-0 flex items-center px-5 text-white", dx > 0 ? "justify-start bg-[#3b82f6]" : "justify-end bg-accent-2")}>
-          {dx > 0 ? (unread ? <MailOpen className="size-5" /> : <Mail className="size-5" />) : <Archive className="size-5" />}
-        </div>
-      )}
+      {dx !== 0 && <SwipeBack kind={dx > 0 ? swipeRight : swipeLeft} dx={dx} unread={unread} flagged={m.flaggedAny} />}
       <div
         {...handlers}
         role="button"
@@ -106,8 +145,14 @@ export function MessageRow({
           longPress.current = window.setTimeout(() => onContext(p.clientX, p.clientY), 550);
         }}
         onTouchMove={() => window.clearTimeout(longPress.current)}
+        onTouchCancel={() => window.clearTimeout(longPress.current)}
         onTouchEnd={() => window.clearTimeout(longPress.current)}
-        style={{ transform: dx ? `translateX(${dx}px)` : undefined, transition: dx ? "none" : "transform .2s ease-out", WebkitTouchCallout: "none" }}
+        style={{
+          transform: dx ? `translateX(${dx}px)` : undefined,
+          transition: flying ? "transform .18s ease-in" : dx ? "none" : "transform .2s ease-out",
+          WebkitTouchCallout: "none",
+          touchAction: "pan-y",
+        }}
         className={cn(
           "relative flex cursor-default gap-3 py-2.5 pr-4 pl-4 select-none",
           active ? "bg-accent-soft" : selected ? "bg-accent-soft/60" : "bg-surface hover:bg-surface-2",
@@ -170,4 +215,3 @@ export function LoadMore({ onMore, active }: { onMore: () => void; active: boole
   return <div ref={ref} className="h-6" />;
 }
 
-export const SwipeIcons = { Archive, Trash2, Mail, MailOpen };

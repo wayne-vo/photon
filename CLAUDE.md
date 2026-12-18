@@ -21,13 +21,26 @@ Intersphere (wayne-vo/intersphere); the mail ideas come from Stephan Baartz's "P
   - `dav/` – contacts and calendars: `sync.ts` (tsdav client per source, copy in `dav_*` tables refreshed when the ctag changes, every 5 min; writes go to the server first), `vcard.ts` (own vCard reader/writer that keeps unknown lines), `ical.ts` (ical.js: events, repeats, EXDATE, times as UTC ms, all-day as UTC midnight). Tasks are VTODO objects in CalDAV lists (`dav_todos`; tsdav must be given `ALL_OBJECTS` filters, it asks for VEVENT only by default). Birthdays are generated from `dav_contacts.birthday` (`/dav/events?birthdays=1`), not stored. Routes under `/api/dav`. iCloud sources can reuse an iCloud mailbox's app password (`dav_sources.account_id`). Changes emit `dav` on the mail SSE stream.
   - Invitations: `text/calendar` parts or .ics attachments of a mail are parsed on open (`invite` in `/mail/messages/:id`); `POST /mail/messages/:id/invite` stores the event (my PARTSTAT set) and sends METHOD:REPLY to the organizer through the outbox (`icalEvent`).
   - Rules: `mail/rules.ts` (`mail_rules`), run through `sync.setNewMailFilter` before new inbox mails are announced.
+  - `ai/` – Claude through the Anthropic Messages API (plain fetch, no SDK): `claude.ts` (per-user encrypted key in
+    `ai_settings`, optional instance key `PHOTON_ANTHROPIC_KEY`, two model roles `fast`/`smart`, token usage in `ai_usage`,
+    cached results in `ai_cache`, structured answers via a forced tool call, streaming, error codes `ai_*`), `context.ts`
+    (persona/system prompt, mails as `<mail>` text – always data, never instructions), `features.ts` (analyze, triage,
+    write, assistant with tools, rule matching). Routes under `/api/ai` (`/write` and `/chat` answer as SSE).
+    Rules: condition field `ai` = plain-language condition, decided by the fast model before the rules run.
+    Claude never changes mail by itself: triage and the assistant only *propose*; the app applies after confirmation.
+    `PHOTON_ANTHROPIC_URL` points the client elsewhere (tests with a mock).
   - Every query is scoped to the signed-in user (accounts.user_id). Senders: `identities` per mailbox (the mailbox address itself + aliases, one default). Areas (`private`/`work`) still exist in the database and API, but the switch was removed from the app on the owner's wish – the client always asks for `all`.
   - Avatars live in their own table (`avatars`), `users.avatar_version` busts caches; `/api/avatars/:id?v=`.
 - `web/` – React 19 + Vite + Tailwind 4 + TanStack Query + react-router 7.
   - Design tokens are CSS variables in `src/index.css` (light default, `.dark` override). Use `bg-surface`, `text-muted`, `border-line`, `text-accent` etc. – no hard-coded colours. Accent blue + sky (matches the app icon); layout and components as in Intersphere.
   - All UI strings go through `useT()` (`src/lib/i18n.ts`); add keys to both `de` and `en` (typecheck enforces this).
-  - Mobile: tab bar docked to the bottom. `md+` (≥ 740 px, iPad counts as desktop): sidebar (icon-only until `lg`).
+  - Mobile: tab bar docked to the bottom. `md+` (≥ 740 px, iPad counts as desktop): sidebar (icon-only until `lg`,
+    collapsible from `lg` on, choice per device in localStorage). The sidebar is dark in both themes (`--side-*` tokens)
+    with the white glider `public/icons/logo-white.svg`.
   - Main sections: Heute (`/today`, optional start page), Mail, Kalender, Aufgaben, Kontakte (phones: contacts under "Mehr"). `lib/dialogs.ts` opens the event/task dialog from anywhere (`<DialogHost />`).
+  - The reader steps through the list the user saw (`lib/listOrder.ts`); after delete/archive it shows the next mail.
+  - Claude in the UI: `lib/ai.ts`, `components/ai/*` (summary card, composer bar, tidy-up dialog), `pages/claude` (assistant),
+    `pages/settings/Claude.tsx`. New features: think about what Claude could add, and give it a right-click entry where it fits.
   - Pages are lazy-loaded in `App.tsx`. Errors inside a page must never blank the whole app: pages render inside `ErrorBoundary` (Shell). Stale lazy chunks after an update trigger one automatic reload.
   - iOS: keep `apple-mobile-web-app-status-bar-style` = `default` and the opaque `#status-strip` (see index.css) – it stops the iOS 26/27 blur over the top of installed web apps.
 

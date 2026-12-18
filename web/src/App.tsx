@@ -19,6 +19,8 @@ const TasksPage = lazy(() => import("@/pages/tasks/TasksPage").then((m) => ({ de
 const TodayPage = lazy(() => import("@/pages/today/TodayPage").then((m) => ({ default: m.TodayPage })));
 const RulesPage = lazy(() => import("@/pages/settings/Rules").then((m) => ({ default: m.RulesPage })));
 const DavPage = lazy(() => import("@/pages/settings/Dav").then((m) => ({ default: m.DavPage })));
+const ClaudePage = lazy(() => import("@/pages/claude/ClaudePage").then((m) => ({ default: m.ClaudePage })));
+const ClaudeSettingsPage = lazy(() => import("@/pages/settings/Claude").then((m) => ({ default: m.ClaudeSettingsPage })));
 const UsersPage = lazy(() => import("@/pages/settings/Admin").then((m) => ({ default: m.UsersPage })));
 
 export function App() {
@@ -68,6 +70,7 @@ export function App() {
             <Route path="calendar" element={<CalendarPage />} />
             <Route path="tasks" element={<TasksPage />} />
             <Route path="today" element={<TodayPage />} />
+            <Route path="claude" element={<ClaudePage />} />
             <Route path="settings" element={<SettingsLayout />}>
               <Route index element={<SettingsIndex />} />
               <Route path="profile" element={<ProfilePage />} />
@@ -76,6 +79,7 @@ export function App() {
               <Route path="mail" element={<MailPrefsPage />} />
               <Route path="dav" element={<DavPage />} />
               <Route path="rules" element={<RulesPage />} />
+              <Route path="claude" element={<ClaudeSettingsPage />} />
               <Route path="security" element={<SecurityPage />} />
               <Route path="about" element={<AboutPage />} />
               {user.role === "admin" && <Route path="users" element={<UsersPage />} />}

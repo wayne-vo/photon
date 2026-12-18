@@ -26,7 +26,13 @@ Mails stay with your providers (IMAP). Photon keeps headers, previews and opened
   categories, full-text search (also on the server), attachments, tracking pixels removed, images through Photon,
   light mails darkened in dark mode, one-tap unsubscribe.
 - **Writing:** reply below the mail, rich text, attachments, undo send, send later, drafts, templates, follow-up reminders.
-- **Organising:** swipe, archive, move, snooze, VIP, block, mute, everything with undo; keyboard shortcuts.
+- **Organising:** swipe (gestures configurable), archive, move, snooze, VIP, block, mute, everything with undo; step through
+  mails without going back to the list; keyboard shortcuts.
+- **Claude (optional, Anthropic API key):** summaries with key facts, to-dos and one-tap reply ideas; "write with Claude"
+  and rewrites (shorter, friendlier, formal, spelling, translate) in the editor and the quick reply; "tidy up" proposals for a
+  list; rules with a plain-language condition ("Claude decides"); an assistant that searches and reads your mail and
+  calendar, proposes changes and drafts mails. Two models to choose (fast / writing), token usage per feature. Claude never
+  changes or sends anything without your confirmation.
 - **Notifications:** new mail within seconds (IMAP IDLE), web push, also on iPhone when added to the home screen.
 
 ## Run it
@@ -47,6 +53,7 @@ Settings → Users. Put Photon behind HTTPS (reverse proxy) – passkeys and pus
 | `PUBLIC_URL` | The address users open Photon at, e.g. `https://mail.example.com`. |
 | `PHOTON_PORT` | Host port (compose file only), default 3000. |
 | `PHOTON_TZ` | Time zone for calendar times without one ("floating"), default `Europe/Berlin`. |
+| `PHOTON_ANTHROPIC_KEY` | Optional. An Anthropic API key for every user who hasn't entered an own one (Settings → Claude). |
 
 All data lives in the volume `/data` (`photon.db`). Back it up.
 

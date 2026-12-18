@@ -3,7 +3,11 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   Archive, BellOff, Bell, ChevronLeft, ChevronDown, ChevronUp, Code2, CornerUpLeft, CornerUpRight, Download, Eye, FileText, FolderInput, Image as ImageIcon,
   Mail, MailOpen, MoreHorizontal, Printer, Clock, AlarmClockOff, Reply, ReplyAll, ShieldAlert, ShieldOff, Star, Trash2, Undo2, UserX, MailX, Copy, PenSquare, ExternalLink, CalendarPlus, ListTodo,
+  Sparkles, MessageCircle, Square,
 } from "lucide-react";
+import { useLocation, useNavigate } from "react-router";
+import { aiWrite, useAiReady } from "@/lib/ai";
+import { SummaryCard } from "@/components/ai/SummaryCard";
 import { api } from "@/lib/api";
 import { useT, errorMessage, type T } from "@/lib/i18n";
 import {
@@ -322,6 +326,30 @@ function QuickReply({ last, onOpenFull }: { last: MessageSummary; onOpenFull: (t
   const { t } = useT();
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
+  const { ready: aiReady } = useAiReady();
+  const [writing, setWriting] = useState<AbortController | null>(null);
+  /** Claude turns what's typed (an instruction or rough notes) into the reply – or writes one from scratch. */
+  const claude = async () => {
+    if (writing) return writing.abort();
+    const ac = new AbortController();
+    setWriting(ac);
+    const before = text;
+    try {
+      // The quick reply goes out with the mailbox's signature: Claude shouldn't repeat its greeting.
+      let signature = "";
+      if (body.data && accounts.data) {
+        const box = document.createElement("div");
+        box.innerHTML = replyFrom(body.data, accounts.data, false, t, navigator.language).html ?? "";
+        signature = box.querySelector(".photon-signature")?.textContent ?? "";
+      }
+      await aiWrite({ op: "draft", messageId: last.id, instruction: before.trim() || undefined, signature }, (all) => setText(all), ac.signal);
+    } catch (e) {
+      setText(before);
+      if ((e as Error).name !== "AbortError") toast({ text: errorMessage(t, e), tone: "danger" });
+    } finally {
+      setWriting(null);
+    }
+  };
   const body = useMessageBody(last.id);
   const accounts = useAccounts();
   const qc = useQueryClient();
@@ -359,10 +387,22 @@ function QuickReply({ last, onOpenFull }: { last: MessageSummary; onOpenFull: (t
           }
         }}
         rows={text.split("\n").length > 2 ? 6 : 2}
-        placeholder={t("mail.quickReplyPlaceholder", { name: last.fromName || last.from })}
+        readOnly={!!writing}
+        placeholder={aiReady ? t("ai.quick.placeholder", { name: last.fromName || last.from }) : t("mail.quickReplyPlaceholder", { name: last.fromName || last.from })}
         className="w-full resize-none bg-transparent px-1.5 py-1 text-[15px] outline-none placeholder:text-subtle"
       />
       <div className="flex items-center justify-end gap-2">
+        {aiReady && (
+          <button
+            onClick={() => void claude()}
+            title={text.trim() ? t("ai.quick.fromNotes") : t("ai.quick.write")}
+            className="mr-auto inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-[13px] font-semibold text-accent hover:bg-accent-soft"
+          >
+            {writing ? <Square className="size-3.5 fill-current" /> : <Sparkles className="size-4" />}
+            <span className="whitespace-nowrap max-sm:hidden">{writing ? t("ai.stop") : text.trim() ? t("ai.quick.fromNotes") : t("ai.quick.write")}</span>
+            <span className="sm:hidden">{writing ? t("ai.stop") : "Claude"}</span>
+          </button>
+        )}
         <Button size="sm" variant="ghost" onClick={() => onOpenFull(text)}>
           {t("mail.openFull")}
         </Button>
@@ -374,7 +414,17 @@ function QuickReply({ last, onOpenFull }: { last: MessageSummary; onOpenFull: (t
   );
 }
 
-export function Reader({ id, onBack, onDone }: { id: number; onBack?: () => void; onDone: () => void }) {
+export function Reader({
+  id, onBack, onDone, onPrev, onNext, position,
+}: {
+  id: number;
+  onBack?: () => void;
+  onDone: () => void;
+  /** Previous / next mail of the list; undefined at the ends. */
+  onPrev?: () => void;
+  onNext?: () => void;
+  position?: { index: number; total: number };
+}) {
   const { t, locale } = useT();
   const qc = useQueryClient();
   const thread = useThread(id);
@@ -387,6 +437,13 @@ export function Reader({ id, onBack, onDone }: { id: number; onBack?: () => void
   const last = list[list.length - 1];
   const clicked = list.find((m) => m.id === id) ?? last;
   const scroller = useRef<HTMLDivElement>(null);
+  const navigate = useNavigate();
+  const location = useLocation();
+  const { ready: aiReady, settings: ai } = useAiReady();
+  // Claude's summary: null = decided by the setting, true/false = the user's choice for this mail.
+  const [summary, setSummary] = useState<boolean | null>(null);
+  useEffect(() => setSummary((location.state as { summarize?: boolean } | null)?.summarize ? true : null), [id, location.state]);
+  const focusBody = useMessageBody(id);
 
   // Open the newest mail and every unread one.
   useEffect(() => {
@@ -409,6 +466,12 @@ export function Reader({ id, onBack, onDone }: { id: number; onBack?: () => void
     if (!replyTarget || !accounts.data) return;
     const b = await api<MessageBody>(`/mail/messages/${replyTarget.id}`).catch(() => null);
     if (b) reply(b, kind);
+  };
+  /** Reply written by Claude, following one of its reply ideas. */
+  const draftReply = async (instruction: string) => {
+    if (!replyTarget || !accounts.data) return;
+    const b = await api<MessageBody>(`/mail/messages/${replyTarget.id}`).catch(() => null);
+    if (b) openCompose({ ...replyFrom(b, accounts.data, false, t, locale), ai: { instruction } });
   };
   const answerRef = useRef(answer);
   answerRef.current = answer;
@@ -447,6 +510,10 @@ export function Reader({ id, onBack, onDone }: { id: number; onBack?: () => void
   const inTrash = clicked.role === "trash";
   const inJunk = clicked.role === "junk";
   const muted = !!thread.data?.muted;
+  const ownMail = clicked.role === "sent" || clicked.role === "drafts";
+  const auto = ai?.config.autoSummary ?? "off";
+  const longMail = list.length > 1 || (focusBody.data?.text.length ?? 0) > 1200;
+  const showSummary = aiReady && (summary ?? (!ownMail && (auto === "always" || (auto === "long" && longMail))));
 
   const snooze = async (until: number) => {
     onDone();
@@ -531,12 +598,13 @@ export function Reader({ id, onBack, onDone }: { id: number; onBack?: () => void
           } as MenuItem,
         ]
       : []),
+    { label: t("ai.askAbout"), icon: <MessageCircle />, separator: true, onClick: () => navigate("/claude", { state: { messageId: clicked.id } }) },
     { label: t("mail.print"), icon: <Printer />, separator: true, onClick: () => window.print() },
     { label: t("mail.source"), icon: <Code2 />, onClick: () => window.open(`/api/mail/messages/${clicked.id}/source`, "_blank") },
   ];
 
   const toolbarBtn = (icon: React.ReactNode, label: string, onClick: (e: React.MouseEvent<HTMLButtonElement>) => void, cls?: string, showLabel = true) => (
-    <button onClick={onClick} title={label} className={cn("inline-flex items-center gap-1.5 rounded-xl px-2.5 py-2 text-[13.5px] font-semibold text-muted hover:bg-surface-2 hover:text-fg", cls)}>
+    <button onClick={onClick} title={label} className={cn("inline-flex items-center gap-1.5 rounded-xl px-2 py-2 text-[13.5px] font-semibold text-muted hover:bg-surface-2 hover:text-fg md:px-2.5", cls)}>
       {icon}
       {showLabel && <span className="hidden whitespace-nowrap @[720px]:inline">{label}</span>}
     </button>
@@ -551,10 +619,18 @@ export function Reader({ id, onBack, onDone }: { id: number; onBack?: () => void
             {t("common.back")}
           </button>
         )}
-        {toolbarBtn(<Reply className="size-[18px]" />, t("mail.reply"), () => void answer("reply"))}
-        {toolbarBtn(<ReplyAll className="size-[18px]" />, t("mail.replyAll"), () => void answer("all"))}
-        {toolbarBtn(<CornerUpRight className="size-[18px]" />, t("mail.forward"), () => void answer("forward"))}
+        {/* On the phone the answer buttons sit under the mail and in the quick reply: the bar keeps room for the arrows. */}
+        {toolbarBtn(<Reply className="size-[18px]" />, t("mail.reply"), () => void answer("reply"), onBack ? "max-[440px]:hidden" : undefined)}
+        {toolbarBtn(<ReplyAll className="size-[18px]" />, t("mail.replyAll"), () => void answer("all"), onBack ? "max-[520px]:hidden" : undefined)}
+        {toolbarBtn(<CornerUpRight className="size-[18px]" />, t("mail.forward"), () => void answer("forward"), onBack ? "max-[520px]:hidden" : undefined)}
         <div className="flex-1" />
+        {toolbarBtn(
+          <Sparkles className="size-[18px]" />,
+          t("ai.summarize"),
+          () => (aiReady ? setSummary(!showSummary) : navigate("/settings/claude")),
+          showSummary ? "text-accent" : "text-accent/80 hover:text-accent",
+          false,
+        )}
         {inTrash
           ? toolbarBtn(<Undo2 className="size-[18px]" />, t("mail.restore"), done(() => act(allIds, "inbox", t("mail.done.restored"))))
           : toolbarBtn(<Archive className="size-[18px]" />, t("mail.archive"), done(() => act(allIds, "archive", t("mail.done.archived"))))}
@@ -566,6 +642,17 @@ export function Reader({ id, onBack, onDone }: { id: number; onBack?: () => void
           void act(list.map((m) => m.id), anyUnread ? "seen" : "unseen", anyUnread ? t("mail.done.read") : t("mail.done.unread")),
         undefined, false)}
         {toolbarBtn(<MoreHorizontal className="size-[18px]" />, t("common.more"), (e) => menu.openAt(e.currentTarget, more), undefined, false)}
+        {(onPrev || onNext) && (
+          <div className="ml-0.5 flex items-center border-l border-line pl-0.5">
+            {position && <span className="hidden px-1 text-[12px] text-subtle tabular-nums @[720px]:inline">{t("mail.position", { n: position.index + 1, total: position.total })}</span>}
+            <button onClick={onPrev} disabled={!onPrev} title={`${t("mail.prev")} (k)`} className="rounded-xl p-1.5 text-muted md:p-2 hover:bg-surface-2 hover:text-fg disabled:opacity-30">
+              <ChevronUp className="size-[18px]" />
+            </button>
+            <button onClick={onNext} disabled={!onNext} title={`${t("mail.next")} (j)`} className="rounded-xl p-1.5 text-muted md:p-2 hover:bg-surface-2 hover:text-fg disabled:opacity-30">
+              <ChevronDown className="size-[18px]" />
+            </button>
+          </div>
+        )}
       </div>
       <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto px-3 py-4 md:px-6 md:py-6">
         <div className="mx-auto max-w-[860px] space-y-3">
@@ -586,6 +673,9 @@ export function Reader({ id, onBack, onDone }: { id: number; onBack?: () => void
               )}
             </div>
           </div>
+          {showSummary && (
+            <SummaryCard key={clicked.id} id={clicked.id} onReply={(instruction) => void draftReply(instruction)} onClose={() => setSummary(false)} showReplies={ai?.config.replyIdeas !== false} />
+          )}
           {list.map((m) => (
             <MessageCard
               key={m.id}
