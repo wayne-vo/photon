@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useSearchParams } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, AtSign, Briefcase, Check, ChevronRight, Copy, ExternalLink, Home, Plus, Star, Trash2, Wifi } from "lucide-react";
+import { AlertTriangle, AtSign, Check, ChevronRight, Copy, ExternalLink, Plus, Trash2, Wifi } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
 import { errorMessage, useT, type MessageKey } from "@/lib/i18n";
 import { accountName, invalidateMail, useAccounts, type Account, type Area } from "@/lib/mail";
@@ -52,20 +52,6 @@ function StatusDot({ a }: { a: Account }) {
   return <Badge>{t("mailboxes.connecting")}</Badge>;
 }
 
-function AreaPicker({ value, onChange }: { value: Area; onChange: (a: Area) => void }) {
-  const { t } = useT();
-  return (
-    <Segmented
-      value={value}
-      onChange={onChange}
-      className="w-full"
-      options={[
-        { value: "private", label: t("mail.area.private"), icon: <Home className="size-3.5" /> },
-        { value: "work", label: t("mail.area.work"), icon: <Briefcase className="size-3.5" /> },
-      ]}
-    />
-  );
-}
 
 function ColorPicker({ value, onChange }: { value: string; onChange: (c: string) => void }) {
   return (
@@ -178,7 +164,7 @@ function AddMailbox({ onClose }: { onClose: () => void }) {
   const [tile, setTile] = useState<string>("");
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
-  const [area, setAreaV] = useState<Area>("private");
+  const area: Area = "private";
   const [d, setD] = useState<Detected | null>(null);
   const [password, setPassword] = useState("");
   const [showServer, setShowServer] = useState(false);
@@ -243,7 +229,6 @@ function AddMailbox({ onClose }: { onClose: () => void }) {
               onClick={() => {
                 setTile(x.key);
                 setStep(x.key === "disposable" ? "disposable" : "address");
-                if (x.key === "outlook") setAreaV("work");
               }}
               className={cn("flex flex-col items-start gap-2 rounded-2xl border border-line bg-surface-2 p-3.5 text-left hover:border-accent", x.key === "outlook" && "col-span-2")}
             >
@@ -263,7 +248,6 @@ function AddMailbox({ onClose }: { onClose: () => void }) {
             {(id) => <Input id={id} type="email" autoFocus required value={email} onChange={(e) => setEmail(e.target.value)} autoCapitalize="none" autoComplete="email" placeholder={`name@${TILES.find((x) => x.key === tile)?.domain || "example.com"}`} />}
           </Field>
           <Field label={t("mailboxes.senderName")} hint={t("mailboxes.senderNameHint")}>{(id) => <Input id={id} value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" />}</Field>
-          <Field label={t("mailboxes.area")} hint={t("mailboxes.areaHint")}>{() => <AreaPicker value={area} onChange={setAreaV} />}</Field>
           {err && <Notice tone="danger">{err}</Notice>}
           <div className="flex justify-between gap-2">
             <Button type="button" variant="ghost" onClick={() => setStep("pick")}>
@@ -341,7 +325,6 @@ function AddMailbox({ onClose }: { onClose: () => void }) {
         >
           <p className="text-[14px] text-muted">{t("mailboxes.disposableIntro")}</p>
           <Field label={t("mailboxes.disposableName")} optional={t("common.optional")}>{(id) => <Input id={id} value={wish} onChange={(e) => setWish(e.target.value)} autoCapitalize="none" />}</Field>
-          <Field label={t("mailboxes.area")}>{() => <AreaPicker value={area} onChange={setAreaV} />}</Field>
           {err && <Notice tone="danger">{err}</Notice>}
           <div className="flex justify-between gap-2">
             <Button type="button" variant="ghost" onClick={() => setStep("pick")}>
@@ -483,7 +466,6 @@ function EditMailbox({ a, onClose }: { a: Account; onClose: () => void }) {
             <>
               <Field label={t("mailboxes.senderName")}>{(id) => <Input id={id} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />}</Field>
               <Field label={t("mailboxes.label")} hint={t("mailboxes.labelHint")}>{(id) => <Input id={id} value={f.label} onChange={(e) => setF({ ...f, label: e.target.value })} placeholder={a.email} />}</Field>
-              <Field label={t("mailboxes.area")}>{() => <AreaPicker value={f.area} onChange={(area) => setF({ ...f, area })} />}</Field>
               <Field label={t("mailboxes.color")}>{() => <ColorPicker value={f.color} onChange={(color) => setF({ ...f, color })} />}</Field>
               {!disposable && (
                 <Field label={t("mailboxes.signature")}>
@@ -538,18 +520,6 @@ function EditMailbox({ a, onClose }: { a: Account; onClose: () => void }) {
   );
 }
 
-function Group({ title, icon, children }: { title: string; icon: ReactNode; children: ReactNode }) {
-  return (
-    <div>
-      <div className="mb-2 flex items-center gap-2 px-3 text-[12px] font-bold tracking-[0.1em] text-subtle uppercase">
-        {icon}
-        {title}
-      </div>
-      {children}
-    </div>
-  );
-}
-
 export function MailboxesPage() {
   const { t } = useT();
   const accounts = useAccounts();
@@ -557,7 +527,6 @@ export function MailboxesPage() {
   const [adding, setAdding] = useState(params.get("add") === "1");
   const [editing, setEditing] = useState<number | null>(() => Number(params.get("edit")) || null);
   const editingAccount = accounts.data?.find((a) => a.id === editing);
-  const byArea = (area: Area) => accounts.data?.filter((a) => a.area === area) ?? [];
   const list = (items: Account[]) =>
     items.length ? (
       <Card className="overflow-hidden">
@@ -591,15 +560,7 @@ export function MailboxesPage() {
         <Spinner />
       ) : (
         <>
-          <Group title={t("mail.area.private")} icon={<Home className="size-3.5" />}>
-            {list(byArea("private"))}
-          </Group>
-          <Group title={t("mail.area.work")} icon={<Briefcase className="size-3.5" />}>
-            {list(byArea("work"))}
-          </Group>
-          <p className="flex items-start gap-2 px-3 text-[12.5px] text-subtle">
-            <Star className="mt-0.5 size-3.5 shrink-0" /> {t("mailboxes.areaExplain")}
-          </p>
+          {list(accounts.data ?? [])}
         </>
       )}
       {adding && (

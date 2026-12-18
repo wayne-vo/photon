@@ -12,7 +12,10 @@ Mails stay with your providers (IMAP). Photon keeps headers, previews and opened
 - **Mailboxes:** iCloud, Gmail, Outlook / Microsoft 365 (sign-in with Microsoft, no password stored) and any IMAP/SMTP
   mailbox. Type the address, Photon finds the servers (known providers, MX records of own domains, Thunderbird directory).
   Disposable addresses (receive only) via mail.tm.
-- **Personal and work:** every mailbox belongs to "personal" or "work"; a switch at the top shows one or both (per device).
+- **Contacts and calendars:** CardDAV/CalDAV with Nextcloud, iCloud (contacts and calendars switch on separately per iCloud
+  mailbox, using its app password) and any other DAV server. Month, week and list views, repeating events, reminders;
+  contacts editable without losing fields other apps stored; address book entries suggested when writing.
+- **Right click everywhere:** sidebar, lists, mails, people, attachments, contacts and events have context menus (long press on touch).
 - **Senders and aliases:** several sender addresses per mailbox (e.g. iCloud+ custom domains) with a default; replies go out
   from the address the mail was sent to.
 - **Reading:** unified inbox, conversations, smart mailboxes (today, unread, VIP, flagged, later, invoices, attachments),
@@ -39,6 +42,7 @@ Settings → Users. Put Photon behind HTTPS (reverse proxy) – passkeys and pus
 | `PHOTON_SECRET` | Required. Encrypts stored mailbox passwords. Never change it after the first start. |
 | `PUBLIC_URL` | The address users open Photon at, e.g. `https://mail.example.com`. |
 | `PHOTON_PORT` | Host port (compose file only), default 3000. |
+| `PHOTON_TZ` | Time zone for calendar times without one ("floating"), default `Europe/Berlin`. |
 
 All data lives in the volume `/data` (`photon.db`). Back it up.
 

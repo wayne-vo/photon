@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { Inbox, LogOut, MoreHorizontal, Settings, Mailbox, WifiOff } from "lucide-react";
+import { BookUser, CalendarDays, Inbox, LogOut, MoreHorizontal, Settings, WifiOff } from "lucide-react";
 import { api, useMe } from "@/lib/api";
 import { useT, type MessageKey } from "@/lib/i18n";
 import { useMailEvents, useOverview } from "@/lib/mail";
@@ -10,11 +10,16 @@ import { Composer } from "./mail/Composer";
 import { Toaster } from "./Toast";
 import { MenuHost } from "./Menu";
 import { PromptHost } from "./Prompt";
+import { setPersonExtras } from "./mail/Reader";
+import { UserPlus } from "lucide-react";
+import type { ContactSummary } from "@/lib/dav";
 import { cn } from "./ui";
 import { ErrorBoundary } from "./ErrorBoundary";
 
 const mainNav: { to: string; key: MessageKey; icon: typeof Inbox; end?: boolean }[] = [
   { to: "/", key: "nav.mail", icon: Inbox, end: true },
+  { to: "/calendar", key: "nav.calendar", icon: CalendarDays },
+  { to: "/contacts", key: "nav.contacts", icon: BookUser },
 ];
 
 export function Logo({ className }: { className?: string }) {
@@ -140,7 +145,6 @@ function TabBar() {
   const inMail = pathname === "/" || pathname.startsWith("/m/");
   const items = [
     ...mainNav,
-    { to: "/mailboxes", key: "mail.mailboxes" as MessageKey, icon: Mailbox, end: true },
     { to: "/settings", key: "nav.more" as MessageKey, icon: MoreHorizontal, end: false },
   ];
   return (
@@ -196,6 +200,24 @@ export function Shell() {
   const { pathname } = useLocation();
   useMailEvents();
   const navigate = useNavigate();
+  const { t } = useT();
+  // Right click on a person in a mail: open the contact, or start a new one with name and address filled in.
+  useEffect(() => {
+    setPersonExtras((p) => [
+      {
+        label: t("menu.contact"),
+        icon: <UserPlus />,
+        separator: true,
+        onClick: async () => {
+          const c = await api<ContactSummary | null>(`/dav/contacts/by-address?address=${encodeURIComponent(p.address)}`).catch(() => null);
+          if (c) return navigate(`/contacts/${c.id}`);
+          const parts = p.name.replace(/["']/g, "").trim().split(/\s+/);
+          const [given, family] = parts.length > 1 ? [parts.slice(0, -1).join(" "), parts.at(-1)!] : [parts[0] ?? "", ""];
+          navigate("/contacts/new", { state: { prefill: { given, family, emails: [{ type: "home", value: p.address }] } } });
+        },
+      },
+    ]);
+  }, [navigate, t]);
   useEffect(() => trackVisibility(), []);
   // A tapped notification asks the open app to show the mail.
   useEffect(() => {
@@ -213,13 +235,14 @@ export function Shell() {
     if (unread === undefined) return;
     void (unread ? n.setAppBadge?.(unread) : n.clearAppBadge?.())?.catch(() => undefined);
   }, [unread]);
-  const mail = pathname === "/" || pathname.startsWith("/m/") || pathname === "/mailboxes";
+  // Full-height pages (own scrolling panes): mail, contacts, calendar.
+  const mail = pathname === "/" || pathname.startsWith("/m/") || pathname === "/mailboxes" || pathname.startsWith("/contacts") || pathname.startsWith("/calendar");
   return (
     <div className="min-h-dvh">
       <Sidebar />
       <main className="pt-safe md:pl-[76px] lg:pl-[248px]">
         {mail ? (
-          <ErrorBoundary key="mail">
+          <ErrorBoundary key={pathname.split("/")[1] || "mail"}>
             <Outlet />
           </ErrorBoundary>
         ) : (

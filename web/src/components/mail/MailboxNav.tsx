@@ -2,16 +2,16 @@ import { useMemo, useState, type ReactNode } from "react";
 import { NavLink, useNavigate } from "react-router";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import {
-  AlertTriangle, Archive, Briefcase, CalendarClock, ChevronDown, ChevronRight, Clock, File, FileText, Flag, Folder, FolderPlus, Home, Inbox,
-  Layers, Mail, MailOpen, Paperclip, Pencil, Receipt, RefreshCw, Send, Settings, ShieldAlert, Star, Sun, Trash2, Eraser, EyeOff,
+  AlertTriangle, Archive, CalendarClock, ChevronDown, ChevronRight, Clock, File, FileText, Flag, Folder, FolderPlus, Inbox,
+  Mail, MailOpen, Paperclip, Pencil, Receipt, RefreshCw, Send, Settings, ShieldAlert, Star, Sun, Trash2, Eraser, EyeOff,
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { errorMessage, useT, type MessageKey } from "@/lib/i18n";
-import { accountName, boxPath, invalidateMail, setArea, undo, useAccounts, useArea, useOverview, type Account, type AreaFilter, type Folder as FolderT } from "@/lib/mail";
+import { accountName, boxPath, invalidateMail, undo, useAccounts, useArea, useOverview, type Account, type AreaFilter, type Folder as FolderT } from "@/lib/mail";
 import { contextMenu, type MenuItem } from "@/components/Menu";
 import { askConfirm, askText } from "@/components/Prompt";
 import { toast } from "@/components/Toast";
-import { cn, Segmented } from "@/components/ui";
+import { cn } from "@/components/ui";
 
 type T = ReturnType<typeof useT>["t"];
 
@@ -97,7 +97,6 @@ function AccountSection({ account, folders, onNavigate, onNewFolder }: { account
   const qc = useQueryClient();
   const navigate = useNavigate();
   const accounts = useAccounts();
-  const area = useArea();
   const storageKey = `photon.nav.${account.id}`;
   const [open, setOpen] = useState(() => {
     try {
@@ -123,19 +122,6 @@ function AccountSection({ account, folders, onNavigate, onNewFolder }: { account
     { label: t("menu.markAllRead"), icon: <MailOpen />, onClick: () => void markBoxRead(qc, t, `inbox:${account.id}`, "all") },
     { label: t("common.rename"), icon: <Pencil />, separator: true, onClick: () => void renameAccount(qc, t, account, accounts.data) },
     ...(canFolders && onNewFolder ? [{ label: t("mail.folder.new"), icon: <FolderPlus />, onClick: () => onNewFolder(account) }] : []),
-    {
-      label: t("menu.area"),
-      icon: account.area === "work" ? <Briefcase /> : <Home />,
-      items: (["private", "work"] as const).map((v) => ({
-        label: `${account.area === v ? "✓ " : ""}${t(v === "work" ? "mail.area.work" : "mail.area.private")}`,
-        onClick: async () => {
-          await api(`/mail/accounts/${account.id}`, { method: "PATCH", body: { area: v } });
-          void qc.invalidateQueries({ queryKey: ["mail"] });
-          // Keep it in sight when the current area would hide it now.
-          if (area !== "all" && area !== v) setArea(v);
-        },
-      })),
-    },
     { label: open ? t("menu.collapse") : t("menu.expand"), icon: open ? <ChevronRight /> : <ChevronDown />, onClick: toggle },
     { label: t("menu.mailboxSettings"), icon: <Settings />, separator: true, onClick: () => navigate(`/settings/mailboxes?edit=${account.id}`) },
     {
@@ -240,23 +226,6 @@ function AccountSection({ account, folders, onNavigate, onNewFolder }: { account
   );
 }
 
-export function AreaSwitch({ className }: { className?: string }) {
-  const { t } = useT();
-  const area = useArea();
-  return (
-    <Segmented
-      className={cn("w-full", className)}
-      value={area}
-      onChange={setArea}
-      options={[
-        { value: "all", label: t("mail.area.all"), icon: <Layers className="size-3.5" /> },
-        { value: "private", label: t("mail.area.private"), icon: <Home className="size-3.5" /> },
-        { value: "work", label: t("mail.area.work"), icon: <Briefcase className="size-3.5" /> },
-      ]}
-    />
-  );
-}
-
 export function MailboxNav({ onNavigate, onNewFolder }: { onNavigate?: () => void; onNewFolder?: (a: Account) => void }) {
   const { t } = useT();
   const qc = useQueryClient();
@@ -278,8 +247,7 @@ export function MailboxNav({ onNavigate, onNewFolder }: { onNavigate?: () => voi
   ];
   return (
     <div>
-      <AreaSwitch />
-      <div className="mt-3 space-y-0.5">
+      <div className="space-y-0.5">
         {smart.map((s) => (
           <Row
             key={s.box}

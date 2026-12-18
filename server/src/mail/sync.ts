@@ -24,7 +24,8 @@ export type MailEvent =
   | { type: "account"; userId: string; accountId: number }
   | { type: "messages"; userId: string; accountId: number; folderId?: number }
   | { type: "new"; userId: string; accountId: number; folderId: number; mails: NewMail[] }
-  | { type: "sent" | "sendError"; userId: string; outboxId: number; error?: string };
+  | { type: "sent" | "sendError"; userId: string; outboxId: number; error?: string }
+  | { type: "dav"; userId: string };
 
 export const events = new EventEmitter();
 events.setMaxListeners(500);
