@@ -11,10 +11,10 @@ import { Button, Card, Field, Input, Modal, Notice, PageHeader, Section, Spinner
 
 type Kind = Source["kind"];
 
-function AddDialog({ kind, onClose }: { kind: Kind; onClose: () => void }) {
+export function AddDialog({ kind, filesOnly, onClose }: { kind: Kind; filesOnly?: boolean; onClose: () => void }) {
   const { t } = useT();
   const qc = useQueryClient();
-  const [f, setF] = useState({ url: "", username: "", password: "", contacts: true, calendars: true, label: "" });
+  const [f, setF] = useState({ url: "", username: "", password: "", contacts: !filesOnly, calendars: !filesOnly, files: true, label: "" });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const title = kind === "nextcloud" ? "Nextcloud" : kind === "icloud" ? "iCloud" : t("dav.otherServer");
@@ -29,7 +29,7 @@ function AddDialog({ kind, onClose }: { kind: Kind; onClose: () => void }) {
           try {
             const r = await api<{ found: { books: number; calendars: number } }>("/dav/sources", { body: { kind, ...f } });
             void invalidateDav(qc);
-            toast({ text: t("dav.added", { books: r.found.books, calendars: r.found.calendars }) });
+            toast({ text: f.contacts || f.calendars ? t("dav.added", { books: r.found.books, calendars: r.found.calendars }) : t("files.addedFiles") });
             onClose();
           } catch (x) {
             setErr(errorMessage(t, x));
@@ -58,11 +58,17 @@ function AddDialog({ kind, onClose }: { kind: Kind; onClose: () => void }) {
             {t("nav.calendar")}
             <Toggle checked={f.calendars} onChange={(calendars) => setF({ ...f, calendars })} />
           </label>
+          {kind === "nextcloud" && (
+            <label className="flex items-center justify-between gap-3 text-[14.5px] font-medium">
+              {t("files.nextcloudFiles")}
+              <Toggle checked={f.files} onChange={(files) => setF({ ...f, files })} />
+            </label>
+          )}
         </div>
         {err && <Notice tone="danger">{err}</Notice>}
         <div className="flex justify-end gap-2">
           <Button type="button" variant="ghost" onClick={onClose}>{t("common.cancel")}</Button>
-          <Button type="submit" variant="primary" loading={busy} disabled={!f.contacts && !f.calendars}>{t("common.connect")}</Button>
+          <Button type="submit" variant="primary" loading={busy} disabled={!f.contacts && !f.calendars && !(kind === "nextcloud" && f.files)}>{t("common.connect")}</Button>
         </div>
       </form>
     </Modal>
@@ -170,6 +176,12 @@ function SourceCard({ s }: { s: Source }) {
             {t("nav.calendar")}
             <Toggle checked={s.calendars} onChange={(calendars) => void patch({ calendars })} />
           </label>
+          {s.filesCapable && (
+            <label className="flex items-center justify-between gap-3 text-[14.5px] font-medium">
+              {t("files.nextcloudFiles")}
+              <Toggle checked={s.files} onChange={(files) => void patch({ files })} />
+            </label>
+          )}
         </div>
       )}
       {s.state === "" && !s.collections.length && (

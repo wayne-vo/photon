@@ -380,6 +380,17 @@ const migrations: string[] = [
   ALTER TABLE dav_contacts ADD COLUMN family TEXT NOT NULL DEFAULT '';
   ALTER TABLE dav_contacts ADD COLUMN names_done INTEGER NOT NULL DEFAULT 0;
   `,
+  // 9: Nextcloud files can be switched per source (also a source for files only); Paperless-ngx connection per user
+  `
+  ALTER TABLE dav_sources ADD COLUMN files INTEGER NOT NULL DEFAULT 1;
+  CREATE TABLE paperless_settings (
+    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    url TEXT NOT NULL,
+    secret_enc TEXT NOT NULL,
+    config TEXT NOT NULL DEFAULT '{}',
+    updated_at INTEGER NOT NULL
+  );
+  `,
 ];
 
 function migrate() {

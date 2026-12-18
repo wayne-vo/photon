@@ -24,6 +24,10 @@ export interface Source {
   url: string;
   contacts: boolean;
   calendars: boolean;
+  /** Used for Nextcloud attachments and storing mails. */
+  files: boolean;
+  /** A Nextcloud (also one added as generic DAV server): files can be switched on. */
+  filesCapable: boolean;
   area: Area;
   state: "" | "ready" | "error";
   error: string;
@@ -181,7 +185,10 @@ export function useEvent(id: number | null) {
   return useQuery({ queryKey: ["dav", "event", id], queryFn: () => api<EventDetail>(`/dav/events/${id}`), enabled: !!id });
 }
 
-export const invalidateDav = (qc: QueryClient) => qc.invalidateQueries({ queryKey: ["dav"] });
+export const invalidateDav = (qc: QueryClient) => {
+  void qc.invalidateQueries({ queryKey: ["files"] });
+  return qc.invalidateQueries({ queryKey: ["dav"] });
+};
 
 export const photoUrl = (id: number) => `/api/dav/contacts/${id}/photo`;
 

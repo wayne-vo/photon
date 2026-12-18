@@ -20,6 +20,8 @@ import { inviteForCalendar, inviteReply, parseInvite } from "../dav/ical.js";
 import * as files from "../dav/files.js";
 import { mailPdf } from "../mail/pdf.js";
 import { vcardPhoto } from "../dav/vcard.js";
+import * as paperless from "../paperless.js";
+import { paperlessSuggest } from "../ai/features.js";
 import dns from "node:dns/promises";
 
 // ---------- helpers ----------
@@ -1106,17 +1108,58 @@ export const mailRoutes = new Hono<AppEnv>()
     const user = c.get("user");
     const m = myMessage(user.id, Number(c.req.param("id")));
     const b = z
-      .object({ sourceId: z.number().int(), folder: z.string().max(1000).default(""), eml: z.boolean().default(false), pdf: z.boolean().default(true), attachments: z.boolean().default(true) })
+      .object({
+        sourceId: z.number().int(), folder: z.string().max(1000).default(""), eml: z.boolean().default(false), pdf: z.boolean().default(true), attachments: z.boolean().default(true),
+        /** Only these attachments (one from its right-click menu). */
+        parts: z.array(z.string().max(100)).max(50).optional(),
+      })
       .parse(await c.req.json());
     const saved: string[] = [];
     const stem = `${new Date(m.date).toISOString().slice(0, 10)} ${fileName(m.subject)}`;
     if (b.pdf) saved.push(await files.put(user.id, b.sourceId, b.folder, `${stem}.pdf`, await pdfOf(m), "application/pdf"));
     if (b.eml) saved.push(await files.put(user.id, b.sourceId, b.folder, `${stem}.eml`, await sync.source(m.id), "message/rfc822"));
     if (b.attachments) {
-      const atts = (JSON.parse((await sync.body(m.id)).attachments || "[]") as sync.Part[]).filter((a) => !a.inline);
+      const atts = (JSON.parse((await sync.body(m.id)).attachments || "[]") as sync.Part[]).filter((a) => (b.parts ? b.parts.includes(a.part) : !a.inline));
       for (const a of atts) saved.push(await files.put(user.id, b.sourceId, b.folder, a.name, await sync.part(m.id, a.part), a.type));
     }
     return c.json({ ok: true, saved });
+  })
+
+  /** Mail as PDF and/or its attachments (or one of them) into Paperless-ngx. Answers with the Paperless task ids. */
+  .post("/messages/:id/paperless", async (c) => {
+    const user = c.get("user");
+    const m = myMessage(user.id, Number(c.req.param("id")));
+    const b = z
+      .object({
+        pdf: z.boolean().default(false),
+        parts: z.array(z.string().max(100)).max(50).default([]),
+        title: z.string().trim().max(128).default(""),
+        created: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().default(null),
+        tags: z.array(z.number().int()).max(50).default([]),
+        correspondent: z.number().int().nullable().default(null),
+        documentType: z.number().int().nullable().default(null),
+      })
+      .parse(await c.req.json());
+    const atts = (JSON.parse((await sync.body(m.id)).attachments || "[]") as sync.Part[]).filter((a) => b.parts.includes(a.part));
+    const count = atts.length + (b.pdf ? 1 : 0);
+    if (!count) throw new HTTPException(400, { message: "invalid" });
+    // One title for one document; with several the file names stay (Paperless makes titles from them).
+    const opts = { created: b.created ?? undefined, tags: b.tags, correspondent: b.correspondent, documentType: b.documentType, title: count === 1 ? b.title : undefined };
+    const out: { name: string; task: string }[] = [];
+    if (b.pdf) {
+      const name = `${fileName(m.subject)}.pdf`;
+      out.push({ name, ...(await paperless.upload(user.id, { data: await pdfOf(m), name, type: "application/pdf" }, { ...opts, title: count === 1 ? b.title || m.subject : undefined })) });
+    }
+    for (const a of atts) out.push({ name: a.name, ...(await paperless.upload(user.id, { data: await sync.part(m.id, a.part), name: a.name, type: a.type }, opts)) });
+    return c.json({ tasks: out });
+  })
+
+  /** Claude proposes title, tags, correspondent and type from the mail (only from existing Paperless lists). */
+  .post("/messages/:id/paperless/suggest", async (c) => {
+    const user = c.get("user");
+    const m = myMessage(user.id, Number(c.req.param("id")));
+    const { file } = z.object({ file: z.string().max(300).default("") }).parse(await c.req.json().catch(() => ({})));
+    return c.json(await paperlessSuggest(user.id, m.id, file || `${m.subject}.pdf`, await paperless.lists(user.id)));
   })
 
   /** Sender card: who is this, how often do they write, are they a contact. */

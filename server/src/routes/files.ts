@@ -1,7 +1,6 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { requireUser, type AppEnv } from "../auth.js";
-import { all } from "../db.js";
 import * as files from "../dav/files.js";
 import * as send from "../mail/send.js";
 import fs from "node:fs";
@@ -9,9 +8,9 @@ import fs from "node:fs";
 /** Nextcloud files: pick a file to attach, share a link, park big attachments as links. */
 export const filesRoutes = new Hono<AppEnv>()
   .use(requireUser)
-  .get("/sources", (c) =>
-    c.json(all<{ id: number; label: string }>("SELECT id, label FROM dav_sources WHERE user_id = ? AND kind = 'nextcloud' ORDER BY created_at", c.get("user").id)),
-  )
+  .get("/sources", (c) => c.json(files.sources(c.get("user").id)))
+  /** Settings → "Test": can the files of this source be reached? */
+  .post("/:sid/test", async (c) => c.json(await files.check(c.get("user").id, Number(c.req.param("sid")))))
   .get("/:sid/list", async (c) => c.json(await files.list(c.get("user").id, Number(c.req.param("sid")), c.req.query("path") || "")))
   /** A cloud file becomes an attachment (like an upload from the device). */
   .post("/:sid/attach", async (c) => {

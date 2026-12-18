@@ -18,6 +18,8 @@ import { davRoutes } from "./routes/dav.js";
 import { aiRoutes } from "./routes/ai.js";
 import { AiError, pruneCache } from "./ai/claude.js";
 import { filesRoutes } from "./routes/files.js";
+import { paperlessRoutes } from "./routes/paperless.js";
+import { PaperlessError } from "./paperless.js";
 import * as dav from "./dav/sync.js";
 import { MailError } from "./mail/credentials.js";
 import * as sync from "./mail/sync.js";
@@ -49,7 +51,8 @@ const api = new Hono<AppEnv>()
   .route("/mail", mailRoutes)
   .route("/dav", davRoutes)
   .route("/ai", aiRoutes)
-  .route("/files", filesRoutes);
+  .route("/files", filesRoutes)
+  .route("/paperless", paperlessRoutes);
 
 api.notFound((c) => c.json({ error: "not_found" }, 404));
 
@@ -62,6 +65,7 @@ app.onError((err, c) => {
   }
   if (err instanceof MailError) return c.json({ error: err.code }, err.status);
   if (err instanceof AiError) return c.json({ error: err.code, detail: err.message !== err.code ? err.message : undefined }, err.status);
+  if (err instanceof PaperlessError) return c.json({ error: err.code, detail: err.message !== err.code ? err.message : undefined, service: "paperless" }, err.status);
   if (err instanceof dav.DavError) return c.json({ error: err.code, detail: err.message !== err.code ? err.message : undefined }, err.status);
   if (err instanceof SyntaxError) return c.json({ error: "invalid_json" }, 400);
   console.error("[photon]", err);

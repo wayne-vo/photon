@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent }
 import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  Bold, CalendarClock, ChevronDown, Clock, Cloud, FileText, Italic, Link2, List, ListOrdered, Loader2, Maximize2, Minimize2, Paperclip, Quote, Send, Sparkles, Trash2, Underline, X,
+  Bold, CalendarClock, ChevronDown, Clock, Cloud, FileStack, FileText, Italic, Link2, List, ListOrdered, Loader2, Maximize2, Minimize2, Paperclip, Quote, Send, Sparkles, Trash2, Underline, X,
 } from "lucide-react";
 import { ComposerAiBar, useComposerAi } from "@/components/ai/ComposerAi";
 import { api, ApiError } from "@/lib/api";
@@ -15,6 +15,8 @@ import { toast } from "@/components/Toast";
 import { askConfirm } from "@/components/Prompt";
 import { useMenu } from "@/components/Menu";
 import { CloudPicker, useCloudSources, type CloudEntry } from "@/components/CloudPicker";
+import { PaperlessPicker } from "@/components/Paperless";
+import type { PaperlessDoc } from "@/lib/paperless";
 import { isOffline, queueOffline } from "@/lib/offlineOutbox";
 import { Button, cn } from "@/components/ui";
 
@@ -340,6 +342,21 @@ function ComposerWindow({ initial }: { initial: ComposeState }) {
 
   const cloud = useCloudSources();
   const [picker, setPicker] = useState<null | "attach" | "link">(null);
+  const [paperlessPick, setPaperlessPick] = useState(false);
+  const attachFromPaperless = async (docs: PaperlessDoc[]) => {
+    for (const d of docs) {
+      const key = `paperless-${d.id}-${Math.random()}`;
+      setS((o) => ({ ...o, attachments: [...o.attachments, { key, name: d.fileName, size: 0, type: "application/octet-stream", uploading: true }] }));
+      dirty.current = true;
+      try {
+        const u = await api<{ id: string; name: string; size: number; type: string }>("/paperless/attach", { body: { id: d.id } });
+        setS((o) => ({ ...o, attachments: o.attachments.map((a) => (a.key === key ? { ...a, upload: u.id, name: u.name, size: u.size, type: u.type, uploading: false } : a)) }));
+      } catch (err) {
+        setS((o) => ({ ...o, attachments: o.attachments.map((a) => (a.key === key ? { ...a, uploading: false, failed: true } : a)) }));
+        toast({ text: errorMessage(t, err), tone: "danger" });
+      }
+    }
+  };
   /** Puts HTML below the own text (above signature and quote). */
   const insertBlock = (html: string) => {
     const el = editor.current;
@@ -637,13 +654,12 @@ function ComposerWindow({ initial }: { initial: ComposeState }) {
           </button>
           <button
             onClick={(e) =>
-              cloud.data?.length
-                ? menu.openAt(e.currentTarget, [
-                    { label: t("cloud.fromDevice"), icon: <Paperclip />, onClick: () => fileInput.current?.click() },
-                    { label: t("cloud.attach"), icon: <Cloud />, onClick: () => setPicker("attach") },
-                    { label: t("cloud.insertLink"), icon: <Link2 />, onClick: () => setPicker("link") },
-                  ])
-                : fileInput.current?.click()
+              menu.openAt(e.currentTarget, [
+                { label: t("cloud.fromDevice"), icon: <Paperclip />, onClick: () => fileInput.current?.click() },
+                { label: t("cloud.attach"), icon: <Cloud />, separator: true, onClick: () => setPicker("attach") },
+                ...(cloud.data?.length ? [{ label: t("cloud.insertLink"), icon: <Link2 />, onClick: () => setPicker("link") }] : []),
+                { label: t("paperless.attach"), icon: <FileStack />, separator: true, onClick: () => setPaperlessPick(true) },
+              ])
             }
             className="rounded-lg p-2 text-muted hover:bg-surface-2 hover:text-fg"
             title={t("mail.attach")}
@@ -697,6 +713,7 @@ function ComposerWindow({ initial }: { initial: ComposeState }) {
           onClose={() => setPicker(null)}
         />
       )}
+      {paperlessPick && <PaperlessPicker onPick={attachFromPaperless} onClose={() => setPaperlessPick(false)} />}
     </div>,
     document.body,
   );

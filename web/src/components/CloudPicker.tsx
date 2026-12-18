@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { useNavigate } from "react-router";
 import { ChevronLeft, File, FileImage, FileText, Folder, FolderPlus, Home } from "lucide-react";
 import { api } from "@/lib/api";
 import { errorMessage, useT } from "@/lib/i18n";
@@ -34,6 +35,7 @@ export function CloudPicker({ mode, title, confirm, remember, onPick, onClose }:
   onClose: () => void;
 }) {
   const { t, locale } = useT();
+  const navigate = useNavigate();
   const sources = useCloudSources();
   const [sid, setSid] = useState<number | null>(null);
   const source = sid ?? sources.data?.[0]?.id ?? null;
@@ -77,7 +79,21 @@ export function CloudPicker({ mode, title, confirm, remember, onPick, onClose }:
       {sources.isLoading ? (
         <div className="flex justify-center py-8"><Spinner /></div>
       ) : !sources.data?.length ? (
-        <p className="text-[14.5px] text-muted">{t("cloud.none")}</p>
+        <div className="space-y-4">
+          <p className="text-[14.5px] text-muted">{t("cloud.none")}</p>
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={onClose}>{t("common.cancel")}</Button>
+            <Button
+              variant="primary"
+              onClick={() => {
+                onClose();
+                navigate("/settings/files");
+              }}
+            >
+              {t("paperless.setUp")}
+            </Button>
+          </div>
+        </div>
       ) : (
         <div className="space-y-3">
           {sources.data.length > 1 && (

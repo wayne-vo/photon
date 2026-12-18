@@ -3,7 +3,7 @@ import { openExternal } from "@/lib/links";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   Archive, BellOff, Bell, ChevronLeft, ChevronDown, ChevronUp, Code2, CornerUpLeft, CornerUpRight, Download, Eye, FileText, FolderInput, Image as ImageIcon,
-  Mail, MailOpen, MoreHorizontal, Printer, Clock, AlarmClockOff, Reply, ReplyAll, ShieldAlert, ShieldOff, Star, Trash2, Undo2, UserX, MailX, Copy, PenSquare, ExternalLink, CalendarPlus, ListTodo, Info, FileDown, Cloud,
+  Mail, MailOpen, MoreHorizontal, Printer, Clock, AlarmClockOff, Reply, ReplyAll, ShieldAlert, ShieldOff, Star, Trash2, Undo2, UserX, MailX, Copy, PenSquare, ExternalLink, CalendarPlus, ListTodo, Info, FileDown, Cloud, FileStack,
   Sparkles, MessageCircle, Square,
 } from "lucide-react";
 import { useLocation, useNavigate } from "react-router";
@@ -22,6 +22,7 @@ import { openDialog } from "@/lib/dialogs";
 import { InviteCard } from "./InviteCard";
 import { showSenderCard } from "./SenderCard";
 import { CloudPicker } from "@/components/CloudPicker";
+import { openPaperless } from "@/lib/paperless";
 import { toast } from "@/components/Toast";
 import { Button, Spinner, cn } from "@/components/ui";
 import { MailFrame, TextBody } from "./MailFrame";
@@ -64,8 +65,21 @@ export function useActionWithUndo() {
   };
 }
 
+/** Opens "send to Paperless" for a mail: the given attachments (and/or the mail as PDF) ticked. */
+export function paperlessFor(b: MessageBody, parts: string[], pdf: boolean) {
+  openPaperless({
+    messageId: b.message.id,
+    subject: b.message.subject,
+    date: b.message.date,
+    attachments: b.attachments.filter((a) => !a.inline).map(({ part, name, type, size }) => ({ part, name, type, size })),
+    parts,
+    pdf,
+  });
+}
+
 function Attachments({ body }: { body: MessageBody }) {
   const { t, locale } = useT();
+  const [cloudPart, setCloudPart] = useState<MessageBody["attachments"][number] | null>(null);
   if (!body.attachments.length) return null;
   const base = `/api/mail/messages/${body.message.id}/parts/`;
   return (
@@ -88,7 +102,9 @@ function Attachments({ body }: { body: MessageBody }) {
                   l.click();
                 },
               },
-              { label: t("common.copy"), icon: <Copy />, onClick: () => void copyText(a.name, () => toast({ text: t("common.copied") })) },
+              { label: t("cloud.storeOne"), icon: <Cloud />, onClick: () => setCloudPart(a) },
+              { label: t("paperless.sendOne"), icon: <FileStack />, onClick: () => paperlessFor(body, [a.part], false) },
+              { label: t("common.copy"), icon: <Copy />, separator: true, onClick: () => void copyText(a.name, () => toast({ text: t("common.copied") })) },
             ])}
           >
             {a.type.startsWith("image/") ? <ImageIcon className="size-4 text-accent" /> : <FileText className="size-4 text-accent" />}
@@ -107,6 +123,23 @@ function Attachments({ body }: { body: MessageBody }) {
           </div>
         );
       })}
+      {cloudPart && (
+        <CloudPicker
+          mode="folder"
+          title={t("cloud.storeOne")}
+          confirm={t("cloud.storeHereOne")}
+          remember="store"
+          onPick={async (sid, x) => {
+            try {
+              const r = await api<{ saved: string[] }>(`/mail/messages/${body.message.id}/cloud`, { body: { sourceId: sid, folder: x.path, pdf: false, attachments: true, parts: [cloudPart.part] } });
+              toast({ text: t("cloud.stored", { n: r.saved.length }) });
+            } catch (e) {
+              toast({ text: errorMessage(t, e), tone: "danger" });
+            }
+          }}
+          onClose={() => setCloudPart(null)}
+        />
+      )}
     </div>
   );
 }
@@ -617,6 +650,20 @@ export function Reader({
       },
     },
     { label: t("cloud.store"), icon: <Cloud />, onClick: () => setCloudFor(clicked.id) },
+    {
+      label: t("paperless.sendMail"),
+      icon: <FileStack />,
+      onClick: async () => {
+        try {
+          const b = await api<MessageBody>(`/mail/messages/${clicked.id}`);
+          const files = b.attachments.filter((a) => !a.inline);
+          // Attachments are usually the document; without any, the mail itself as PDF.
+          paperlessFor(b, files.map((a) => a.part), !files.length);
+        } catch (e) {
+          toast({ text: errorMessage(t, e), tone: "danger" });
+        }
+      },
+    },
     { label: t("mail.source"), icon: <Code2 />, onClick: () => window.open(`/api/mail/messages/${clicked.id}/source`, "_blank") },
   ];
 

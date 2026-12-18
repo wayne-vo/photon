@@ -503,3 +503,62 @@ export async function ping(userId: string, tier: "fast" | "smart") {
   const d = await complete(userId, { tier, feature: "test", maxTokens: 20, system: "Reply with the single word OK.", messages: [{ role: "user", content: "Test" }] });
   return d.content.map((b) => (b.type === "text" ? b.text : "")).join("").trim();
 }
+
+// ---- Paperless: title, tags, correspondent, document type ------------------------------------------
+
+export interface PaperlessSuggestion {
+  title: string;
+  tags: number[];
+  correspondent: number | null;
+  documentType: number | null;
+  /** YYYY-MM-DD when the mail names the document's date (invoice date …). */
+  created: string | null;
+}
+
+/** Proposes how a document from this mail should be filed in Paperless, using only the user's existing lists. */
+export async function paperlessSuggest(
+  userId: string,
+  id: number,
+  file: string,
+  lists: { tags: { id: number; name: string }[]; correspondents: { id: number; name: string }[]; documentTypes: { id: number; name: string }[] },
+): Promise<PaperlessSuggestion> {
+  const m = await mailText(userId, id, 6000);
+  if (!m) throw new AiError("not_found", 404);
+  const p = persona(userId);
+  const names = (l: { name: string }[]) => l.slice(0, 400).map((x) => x.name);
+  const a = await structured<{ title: string; tags: string[]; correspondent: string; documentType: string; created: string }>(userId, {
+    tier: "fast",
+    feature: "paperless",
+    maxTokens: 500,
+    system: `${p.text}
+${p.name} files a document from a mail in Paperless-ngx (a document archive). Propose how to file it.
+- title: short, specific, in ${p.lang}, like "Rechnung Stadtwerke März 2026" or "Lohnabrechnung Oktober 2026". No file extension, no date prefix.
+- tags: only names from the list of existing tags that clearly fit (0–4). Never invent new ones.
+- correspondent: the sender organisation, only a name from the existing list, else "".
+- documentType: only a name from the existing list, else "".
+- created: the document's own date (invoice date, letter date) as YYYY-MM-DD if the mail states it, else "".
+Existing tags: ${JSON.stringify(names(lists.tags))}
+Existing correspondents: ${JSON.stringify(names(lists.correspondents))}
+Existing document types: ${JSON.stringify(names(lists.documentTypes))}`,
+    messages: [{ role: "user", content: `Document: ${file}\n\n${m.text}` }],
+    schema: {
+      type: "object",
+      properties: {
+        title: { type: "string" },
+        tags: { type: "array", items: { type: "string" } },
+        correspondent: { type: "string" },
+        documentType: { type: "string" },
+        created: { type: "string" },
+      },
+      required: ["title", "tags", "correspondent", "documentType", "created"],
+    },
+  });
+  const find = (l: { id: number; name: string }[], n: string) => l.find((x) => x.name.toLowerCase() === String(n ?? "").trim().toLowerCase())?.id ?? null;
+  return {
+    title: String(a.title ?? "").slice(0, 128),
+    tags: [...new Set((a.tags ?? []).map((t) => find(lists.tags, t)).filter((x): x is number => x !== null))].slice(0, 6),
+    correspondent: find(lists.correspondents, a.correspondent),
+    documentType: find(lists.documentTypes, a.documentType),
+    created: /^\d{4}-\d{2}-\d{2}$/.test(a.created ?? "") ? a.created : null,
+  };
+}

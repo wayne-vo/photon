@@ -25,6 +25,8 @@ export interface SourceRow {
   caldav_url: string;
   contacts: number;
   calendars: number;
+  /** Nextcloud: use for attachments and storing mails (1 = on). */
+  files: number;
   area: "private" | "work";
   state: string;
   error: string;
@@ -60,6 +62,8 @@ export const ICLOUD = { carddav: "https://contacts.icloud.com", caldav: "https:/
 export function nextcloudUrl(base: string) {
   let u = base.trim().replace(/\/+$/, "");
   if (!/^https?:\/\//i.test(u)) u = `https://${u}`;
+  // The address from the browser bar ("…/index.php/apps/files/?dir=/") works too.
+  if (!/\/remote\.php\//.test(u)) u = u.replace(/[?#].*$/, "").replace(/\/(index\.php|apps|login|settings|s)(\/.*)?$/, "").replace(/\/+$/, "");
   if (!/\/remote\.php\/(dav|webdav)/.test(u)) u += "/remote.php/dav";
   return u.replace(/\/remote\.php\/webdav.*/, "/remote.php/dav");
 }
@@ -136,25 +140,25 @@ export async function test(kind: SourceKind, o: { username: string; password: st
 
 export function createSource(userId: string, o: {
   kind: SourceKind; label: string; username: string; password?: string; accountId?: number | null; carddav: string; caldav: string;
-  contacts: boolean; calendars: boolean; area: "private" | "work";
+  contacts: boolean; calendars: boolean; files?: boolean; area: "private" | "work";
 }) {
   const r = run(
-    `INSERT INTO dav_sources (user_id, kind, label, username, secret_enc, account_id, carddav_url, caldav_url, contacts, calendars, area, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO dav_sources (user_id, kind, label, username, secret_enc, account_id, carddav_url, caldav_url, contacts, calendars, files, area, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     userId, o.kind, o.label, o.username, o.password ? encrypt({ password: o.password }) : "", o.accountId ?? null, o.carddav, o.caldav,
-    o.contacts ? 1 : 0, o.calendars ? 1 : 0, o.area, now(),
+    o.contacts ? 1 : 0, o.calendars ? 1 : 0, o.files === false ? 0 : 1, o.area, now(),
   );
   const id = Number(r.lastInsertRowid);
   void syncSource(id).catch(() => undefined);
   return id;
 }
 
-export function updateSource(id: number, patch: { label?: string; contacts?: boolean; calendars?: boolean; area?: "private" | "work"; password?: string; username?: string }) {
+export function updateSource(id: number, patch: { label?: string; contacts?: boolean; calendars?: boolean; files?: boolean; area?: "private" | "work"; password?: string; username?: string }) {
   run(
-    `UPDATE dav_sources SET label = COALESCE(?, label), contacts = COALESCE(?, contacts), calendars = COALESCE(?, calendars), area = COALESCE(?, area),
-     username = COALESCE(?, username), secret_enc = COALESCE(?, secret_enc) WHERE id = ?`,
+    `UPDATE dav_sources SET label = COALESCE(?, label), contacts = COALESCE(?, contacts), calendars = COALESCE(?, calendars), files = COALESCE(?, files),
+     area = COALESCE(?, area), username = COALESCE(?, username), secret_enc = COALESCE(?, secret_enc) WHERE id = ?`,
     patch.label ?? null, patch.contacts === undefined ? null : patch.contacts ? 1 : 0, patch.calendars === undefined ? null : patch.calendars ? 1 : 0,
-    patch.area ?? null, patch.username ?? null, patch.password ? encrypt({ password: patch.password }) : null, id,
+    patch.files === undefined ? null : patch.files ? 1 : 0, patch.area ?? null, patch.username ?? null, patch.password ? encrypt({ password: patch.password }) : null, id,
   );
   if (patch.password || patch.username) forgetClients(id);
   // Switched off: the copy goes (the data stays on the server).
