@@ -164,7 +164,7 @@ function Sidebar() {
       <nav className="no-scrollbar mt-2 flex-1 overflow-y-auto px-3 pb-3">
         <div className="space-y-1">
           {mainNav.map(({ to, key, icon: Icon, end }) => (
-            <NavLink key={to} to={to} end={end} title={t(key)} className={({ isActive }) => item(isActive || (to === "/" && inMail))}>
+            <NavLink key={to} to={to} end={end} replace title={t(key)} className={({ isActive }) => item(isActive || (to === "/" && inMail))}>
               <Icon className="size-[20px] shrink-0" strokeWidth={2.1} />
               <span className={label}>{t(key)}</span>
             </NavLink>
@@ -201,7 +201,7 @@ function Sidebar() {
 function TabBar() {
   const { t } = useT();
   const { pathname } = useLocation();
-  const inMail = pathname === "/" || pathname.startsWith("/m/");
+  const inMail = pathname === "/" || pathname.startsWith("/m/") || pathname === "/mailboxes";
   const items = [
     ...mainNav.filter((n) => n.phone),
     { to: "/settings", key: "nav.more" as MessageKey, icon: MoreHorizontal, end: false },
@@ -215,6 +215,9 @@ function TabBar() {
             key={to}
             to={to}
             end={end}
+            // Sections are tabs, not steps: switching doesn't add a history entry, so "back" (and the
+            // iOS edge swipe) never jumps between them – on the mail list the edge swipe opens the mailboxes.
+            replace
             className={({ isActive }) =>
               cn(
                 "flex flex-1 flex-col items-center justify-center gap-0.5 py-1 text-[10.5px] font-semibold transition",

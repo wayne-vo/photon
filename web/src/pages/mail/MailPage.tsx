@@ -19,6 +19,7 @@ import { Button, Spinner, cn } from "@/components/ui";
 import { MailboxNav, folderName } from "@/components/mail/MailboxNav";
 import { LoadMore, MessageRow, type SwipeKind } from "@/components/mail/MessageList";
 import { useFlipList } from "@/lib/motion";
+import { useEdgeSwipe } from "@/lib/edgeSwipe";
 import { mailToItems, personExtras, Reader, useActionWithUndo } from "@/components/mail/Reader";
 import { NewFolderDialog } from "@/components/mail/FolderDialog";
 import { indexInList, setListOrder, successor, useNeighbours } from "@/lib/listOrder";
@@ -504,6 +505,22 @@ function ListPane({ box, activeId, onOpen, onMenu }: { box: string; activeId: nu
   );
 }
 
+/** The phone's mailbox overview ("/mailboxes"); also the panel that follows the edge swipe on the list. */
+function MailboxesScreen({ onNewFolder }: { onNewFolder: (accountId: number) => void }) {
+  const { t } = useT();
+  return (
+    <div className="px-4 pt-6 pb-10">
+      <div className="mb-4 flex items-center justify-between">
+        <h1 className="font-display text-[34px] font-extrabold tracking-tight">{t("mail.mailboxes")}</h1>
+        <Link to="/settings/mailboxes" className="rounded-xl p-2 text-muted">
+          <Settings className="size-5" />
+        </Link>
+      </div>
+      <MailboxNav onNewFolder={(a) => onNewFolder(a.id)} />
+    </div>
+  );
+}
+
 function NavDrawer({ onClose, onNewFolder }: { onClose: () => void; onNewFolder: (accountId: number) => void }) {
   return (
     <div className="fixed inset-0 z-[60] xl:hidden">
@@ -517,9 +534,11 @@ function NavDrawer({ onClose, onNewFolder }: { onClose: () => void; onNewFolder:
 
 export function MailPage() {
   const { t } = useT();
-  const { pathname } = useLocation();
+  const { pathname, state } = useLocation();
   const navigate = useNavigate();
   const { box, id, boxes } = parsePath(pathname);
+  /** The entry before this mail is the list it was opened from – "back" then really goes back in history. */
+  const fromList = !!(state as { fromList?: boolean } | null)?.fromList;
   const wide = useWide("(min-width: 740px)");
   const xl = useWide("(min-width: 1280px)");
   const allAccounts = useAccounts();
@@ -528,7 +547,10 @@ export function MailPage() {
   const act = useActionWithUndo();
 
   // Stepping between mails replaces the history entry: "back" leads to the list, not through every mail.
-  const open = useCallback((mid: number, replace = false) => navigate(boxPath(box, mid), { replace }), [navigate, box]);
+  const open = useCallback(
+    (mid: number, replace = false) => navigate(boxPath(box, mid), { replace, state: { fromList: replace ? fromList : id == null } }),
+    [navigate, box, id, fromList],
+  );
   const nb = useNeighbours(id);
   const qc = useQueryClient();
   // Which way the view moves: list → mail slides in from the right, back slides the list in from the left,
@@ -561,7 +583,14 @@ export function MailPage() {
     },
     [qc],
   );
-  const back = useCallback(() => navigate(box === "inbox" ? "/" : boxPath(box)), [navigate, box]);
+  // Back to the list without piling up history: otherwise the iOS edge swipe on the list would lead into the
+  // mail again (or to the previous tab) instead of opening the mailboxes.
+  const back = useCallback(() => {
+    if (fromList) navigate(-1);
+    else navigate(box === "inbox" ? "/" : boxPath(box), { replace: true });
+  }, [navigate, box, fromList]);
+  // Phones: swipe in from the left edge of the list → mailboxes.
+  const edge = useEdgeSwipe(!wide && !id && !boxes, () => navigate("/mailboxes"));
 
   // Keyboard shortcuts (computer and iPad with keyboard).
   useEffect(() => {
@@ -636,14 +665,8 @@ export function MailPage() {
 
   if (!wide && boxes) {
     return (
-      <div className="px-4 pt-6 pb-32">
-        <div className="mb-4 flex items-center justify-between">
-          <h1 className="font-display text-[34px] font-extrabold tracking-tight">{t("mail.mailboxes")}</h1>
-          <Link to="/settings/mailboxes" className="rounded-xl p-2 text-muted">
-            <Settings className="size-5" />
-          </Link>
-        </div>
-        <MailboxNav onNewFolder={(a) => setNewFolder(a.id)} />
+      <div className="mail-root overflow-y-auto overscroll-contain">
+        <MailboxesScreen onNewFolder={setNewFolder} />
         {newFolder && <NewFolderDialog accountId={newFolder} onClose={() => setNewFolder(null)} />}
       </div>
     );
@@ -693,12 +716,24 @@ export function MailPage() {
             <Reader id={id} onBack={back} onDone={done} {...step} />
           </div>
         ) : (
-          <div className={cn("h-full", motion === "pop" && "animate-pop-in")}>
-            <ListPane box={box} activeId={null} onOpen={open} onMenu={() => navigate("/mailboxes")} />
+          <div ref={edge.area} className="relative h-full overflow-hidden">
+            <div
+              ref={edge.panel}
+              aria-hidden
+              className="pointer-events-none invisible absolute inset-0 overflow-hidden"
+              style={{ transform: "translate3d(-30%,0,0)" }}
+            >
+              <MailboxesScreen onNewFolder={setNewFolder} />
+            </div>
+            <div ref={edge.shade} className="pointer-events-none absolute inset-0 bg-black opacity-0" />
+            <div ref={edge.under} className={cn("relative z-10 h-full", motion === "pop" && "animate-pop-in")}>
+              <ListPane box={box} activeId={null} onOpen={open} onMenu={() => navigate("/mailboxes")} />
+            </div>
           </div>
         )}
         {!id && (
           <button
+            ref={edge.extra}
             onClick={() => openCompose()}
             className="fixed right-5 bottom-[calc(env(safe-area-inset-bottom)+4.75rem)] z-30 inline-flex size-14 items-center justify-center rounded-full bg-accent-gradient text-white shadow-float active:scale-95"
             aria-label={t("mail.newMail")}
