@@ -12,6 +12,7 @@ import { AboutPage, AppearancePage, ProfilePage, SecurityPage } from "@/pages/se
 
 const MailPage = lazy(() => import("@/pages/mail/MailPage").then((m) => ({ default: m.MailPage })));
 const MailboxesPage = lazy(() => import("@/pages/settings/Mailboxes").then((m) => ({ default: m.MailboxesPage })));
+const MailPrefsPage = lazy(() => import("@/pages/settings/MailPrefs").then((m) => ({ default: m.MailPrefsPage })));
 const UsersPage = lazy(() => import("@/pages/settings/Admin").then((m) => ({ default: m.UsersPage })));
 
 export function App() {
@@ -55,11 +56,13 @@ export function App() {
           <Route element={<Shell />}>
             <Route index element={<MailPage />} />
             <Route path="m/*" element={<MailPage />} />
+            <Route path="mailboxes" element={<MailPage />} />
             <Route path="settings" element={<SettingsLayout />}>
               <Route index element={<SettingsIndex />} />
               <Route path="profile" element={<ProfilePage />} />
               <Route path="appearance" element={<AppearancePage />} />
               <Route path="mailboxes" element={<MailboxesPage />} />
+              <Route path="mail" element={<MailPrefsPage />} />
               <Route path="security" element={<SecurityPage />} />
               <Route path="about" element={<AboutPage />} />
               {user.role === "admin" && <Route path="users" element={<UsersPage />} />}

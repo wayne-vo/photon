@@ -10,7 +10,7 @@ import { detect, PROVIDERS } from "../mail/providers.js";
 import * as sync from "../mail/sync.js";
 import * as send from "../mail/send.js";
 import * as disposable from "../mail/disposable.js";
-import { fetchImage, prepareHtml } from "../mail/html.js";
+import { fetchImage, oneClickUnsubscribe, prepareHtml } from "../mail/html.js";
 import { htmlToText } from "../mail/text.js";
 
 // ---------- helpers ----------
@@ -683,6 +683,33 @@ export const mailRoutes = new Hono<AppEnv>()
       contact: { vip: !!contact?.vip, blocked: !!contact?.blocked, images: !!contact?.images },
       mailer: headers["x-mailer"] || null,
     });
+  })
+
+  /** Unsubscribe from a newsletter: one-click POST, a mail to the list's address, or a page to open. */
+  .post("/messages/:id/unsubscribe", async (c) => {
+    const user = c.get("user");
+    const m = myMessage(user.id, Number(c.req.param("id")));
+    let info: { u?: string; post?: string } = {};
+    try {
+      info = JSON.parse(m.list_info || "{}");
+    } catch {
+      /* none */
+    }
+    const links = (info.u || "").match(/<[^>]+>/g)?.map((x) => x.slice(1, -1).trim()) ?? [];
+    const https = links.find((l) => /^https:\/\//i.test(l));
+    const mailto = links.find((l) => /^mailto:/i.test(l));
+    if (https && /one-click/i.test(info.post || "")) {
+      if (await oneClickUnsubscribe(https).catch(() => false)) return c.json({ ok: true });
+    }
+    if (mailto) {
+      const u = new URL(mailto);
+      const to = decodeURIComponent(u.pathname);
+      const subject = u.searchParams.get("subject") || "unsubscribe";
+      send.enqueue(user.id, { accountId: m.account_id, to: [{ address: to }], subject, text: u.searchParams.get("body") || "unsubscribe", kind: "new" }, now());
+      return c.json({ ok: true });
+    }
+    if (https || links.find((l) => /^http:/i.test(l))) return c.json({ ok: false, url: https || links.find((l) => /^http:/i.test(l)) });
+    throw new HTTPException(404, { message: "no_unsubscribe" });
   })
 
   .get("/messages/:id/parts/:part", async (c) => {

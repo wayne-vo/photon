@@ -97,14 +97,6 @@
   --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", "Segoe UI", system-ui, sans-serif;
 }
 
-/* Service palette (same in both themes). */
-:root {
-  --svc-nextcloud: #3b82f6;
-  --svc-paperless: #17a673;
-  --svc-immich: #f59e0b;
-  --svc-office: #8b5cf6;
-}
-
 html {
   background: var(--bg);
   -webkit-text-size-adjust: 100%;
@@ -299,44 +291,54 @@ body::before {
   box-shadow: 0 16px 36px -12px rgb(0 0 0 / 0.5);
 }
 
-/* Image editor sliders */
-.ed-range {
-  -webkit-appearance: none;
-  appearance: none;
-  height: 4px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.18);
-  outline: none;
-  touch-action: pan-y;
+/* Mail view: fills the screen below the status bar; on phones it ends above the tab bar. */
+.mail-root {
+  height: calc(100dvh - max(env(safe-area-inset-top), 0px));
 }
-.ed-range::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  background: #fff;
-  box-shadow: 0 1px 4px rgb(0 0 0 / 0.5);
-  cursor: pointer;
+@media (max-width: 46.24rem) {
+  .mail-root {
+    height: calc(100dvh - max(env(safe-area-inset-top), 0px) - 3.6rem - env(safe-area-inset-bottom));
+  }
 }
-.ed-range::-moz-range-thumb {
-  width: 22px;
-  height: 22px;
-  border: 0;
-  border-radius: 50%;
-  background: #fff;
-  box-shadow: 0 1px 4px rgb(0 0 0 / 0.5);
-  cursor: pointer;
+@supports (-webkit-touch-callout: none) {
+  .mail-root {
+    margin-top: calc(var(--top-strip) - max(env(safe-area-inset-top), 0px));
+    height: calc(100dvh - var(--top-strip));
+  }
+  @media (max-width: 46.24rem) {
+    .mail-root {
+      height: calc(100dvh - var(--top-strip) - 3.6rem - env(safe-area-inset-bottom));
+    }
+  }
 }
 
-/* Photo timeline in its own scroll frame (components/photos/Frame.tsx): the page itself does not scroll,
-   so the shell's bottom padding goes away and the frame reaches down to the tab bar. */
-.photo-frame-page main > div {
-  padding-bottom: 0 !important;
+/* The editor in the composer */
+.compose-editor blockquote {
+  margin: 0.4em 0 0.4em 0.2em;
+  padding-left: 0.9em;
+  border-left: 3px solid var(--accent);
+  color: var(--muted);
 }
-/* Phones: less space above the compact photo header. */
-@media (max-width: 46.24rem) {
-  .photo-frame-page main > div {
-    padding-top: 0.75rem !important;
+.compose-editor ul {
+  list-style: disc;
+  padding-left: 1.4em;
+}
+.compose-editor ol {
+  list-style: decimal;
+  padding-left: 1.4em;
+}
+.compose-editor a {
+  color: var(--accent);
+  text-decoration: underline;
+}
+.compose-editor img {
+  max-width: 100%;
+}
+
+@media print {
+  #tabbar,
+  aside,
+  .mail-root > section:first-of-type {
+    display: none !important;
   }
 }

@@ -87,7 +87,7 @@ export function prepareHtml(html: string, o: { id: number; inline: { cid: string
   return { html: body.replace(/<style[^>]*>[\s\S]*?<\/style>/gi, ""), styles, blocked, trackers };
 }
 
-function isPrivate(ip: string): boolean {
+export function isPrivate(ip: string): boolean {
   if (net.isIPv4(ip)) {
     const [a, b] = ip.split(".").map(Number);
     return a === 10 || a === 127 || a === 0 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || a >= 224;
@@ -120,4 +120,20 @@ export async function fetchImage(url: string) {
     return { type, data: b };
   }
   throw Object.assign(new Error("too_many_redirects"), { status: 400 });
+}
+
+/** One-click unsubscribe (RFC 8058): POST to the list's https address, only to public hosts. */
+export async function oneClickUnsubscribe(url: string) {
+  const u = new URL(url);
+  if (u.protocol !== "https:") return false;
+  const ips = await dns.lookup(u.hostname, { all: true });
+  if (!ips.length || ips.some((x) => isPrivate(x.address))) return false;
+  const r = await fetch(u, {
+    method: "POST",
+    redirect: "manual",
+    signal: AbortSignal.timeout(15000),
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: "List-Unsubscribe=One-Click",
+  });
+  return r.status < 400;
 }
