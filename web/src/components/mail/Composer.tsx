@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent }
 import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  Bold, CalendarClock, ChevronDown, Clock, Italic, Link2, List, ListOrdered, Loader2, Maximize2, Minimize2, Paperclip, Quote, Send, Trash2, Underline, X,
+  Bold, CalendarClock, ChevronDown, Clock, FileText, Italic, Link2, List, ListOrdered, Loader2, Maximize2, Minimize2, Paperclip, Quote, Send, Trash2, Underline, X,
 } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
 import { closeCompose, openCompose, useCompose, type ComposeAttachment, type ComposeState } from "@/lib/compose";
@@ -349,6 +349,19 @@ function ComposerWindow({ initial }: { initial: ComposeState }) {
     if (e.key === "Escape") void close(true);
   };
 
+  const templates = useQuery({
+    queryKey: ["mail", "templates"],
+    queryFn: () => api<{ id: number; name: string; subject: string; body: string }[]>("/mail/templates"),
+    staleTime: 60_000,
+  });
+  const insertTemplate = (tpl: { subject: string; body: string }) => {
+    if (tpl.subject && !s.subject) set({ subject: tpl.subject });
+    editor.current?.focus();
+    const html = /<[a-z][\s\S]*>/i.test(tpl.body) ? tpl.body : tpl.body.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/\n/g, "<br>");
+    document.execCommand("insertHTML", false, html);
+    dirty.current = true;
+  };
+
   const title = s.kind === "reply" ? t("mail.reply") : s.kind === "forward" ? t("mail.forward") : t("mail.newMail");
 
   return createPortal(
@@ -477,6 +490,15 @@ function ComposerWindow({ initial }: { initial: ComposeState }) {
           <div className="no-scrollbar min-w-0 flex-1 overflow-x-auto">
             <Toolbar exec={exec} />
           </div>
+          {!!templates.data?.length && (
+            <button
+              onClick={(e) => menu.openAt(e.currentTarget, templates.data!.map((tpl) => ({ label: tpl.name, icon: <FileText />, onClick: () => insertTemplate(tpl) })))}
+              title={t("mail.templates")}
+              className="shrink-0 rounded-lg p-2 text-muted hover:bg-surface-2 hover:text-fg"
+            >
+              <FileText className="size-[18px]" />
+            </button>
+          )}
           <button
             onClick={() => setFollowUp(!followUp)}
             title={t("mail.followUpHint", { days: followDays })}

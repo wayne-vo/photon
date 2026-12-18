@@ -18,6 +18,7 @@ import { MailError } from "./mail/credentials.js";
 import * as sync from "./mail/sync.js";
 import * as send from "./mail/send.js";
 import "./mail/disposable.js";
+import * as push from "./mail/push.js";
 
 const app = new Hono<AppEnv>();
 
@@ -83,6 +84,7 @@ if (fs.existsSync(indexFile)) {
 // No overall request time limit (Node's default is 5 minutes): large uploads and downloads may take longer.
 serve({ fetch: app.fetch, port: config.port, hostname: config.host, serverOptions: { requestTimeout: 0 } }, (info) => {
   send.setup();
+  push.setup();
   sync.startAll();
   console.log(`[photon] ${config.version} listening on http://${info.address}:${info.port}`);
   if (!config.publicUrl) console.warn("[photon] PUBLIC_URL is not set. Set it to the address users open Photon at.");

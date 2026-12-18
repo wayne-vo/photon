@@ -114,3 +114,45 @@ self.addEventListener("fetch", (event) => {
   }
   // Everything else goes straight to the network.
 });
+
+// ---- Push notifications ----------------------------------------------------------
+self.addEventListener("push", (event) => {
+  let d = {};
+  try {
+    d = event.data.json();
+  } catch {
+    d = { title: "Photon", body: event.data ? event.data.text() : "" };
+  }
+  if (typeof d.badge === "number" && self.navigator.setAppBadge) {
+    try {
+      self.navigator.setAppBadge(d.badge);
+    } catch {
+      /* not supported */
+    }
+  }
+  event.waitUntil(
+    self.registration.showNotification(d.title || "Photon", {
+      body: d.body || "",
+      tag: d.tag,
+      data: { url: d.url || "/" },
+      icon: "/icons/icon-192.png",
+      badge: "/icons/icon-192.png",
+    }),
+  );
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const url = (event.notification.data && event.notification.data.url) || "/";
+  event.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((list) => {
+      for (const c of list) {
+        if ("focus" in c) {
+          c.postMessage({ type: "navigate", url });
+          return c.focus();
+        }
+      }
+      return self.clients.openWindow(url);
+    }),
+  );
+});
