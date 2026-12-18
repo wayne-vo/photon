@@ -1,6 +1,6 @@
 // Texts of the mail part (merged into the dictionaries in i18n.ts).
 export const mailDe = {
-  "settings.mail": "Post",
+  "settings.mail": "Mail-Einstellungen",
   "common.add": "Hinzufügen",
   "common.create": "Anlegen",
   "common.more": "Mehr",
@@ -300,7 +300,7 @@ export const mailDe = {
 };
 
 export const mailEn: Record<keyof typeof mailDe, string> = {
-  "settings.mail": "Mail",
+  "settings.mail": "Mail settings",
   "common.add": "Add",
   "common.create": "Create",
   "common.more": "More",
