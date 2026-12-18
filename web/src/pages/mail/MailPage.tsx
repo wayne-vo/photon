@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import {
-  Archive, CheckSquare, Copy, Filter, WifiOff, CornerUpRight, FolderInput, Inbox, Reply, ReplyAll, UserSearch, ListFilter, Mail, MailOpen, Menu as MenuIcon, PenSquare, Pencil, RefreshCw, RotateCw, Search, Send, Settings, Sparkles, Star, Trash2, X,
+  Archive, CheckSquare, Copy, Filter, WifiOff, CornerUpRight, FolderInput, Inbox, Reply, ReplyAll, UserSearch, ListFilter, Mail, MailOpen, Menu as MenuIcon, PanelLeft, PenSquare, Pencil, RefreshCw, RotateCw, Search, Send, Settings, Sparkles, Star, Trash2, X,
 } from "lucide-react";
 import { useAiReady } from "@/lib/ai";
 import { TriageDialog } from "@/components/ai/TriageDialog";
@@ -22,6 +22,7 @@ import { useFlipList } from "@/lib/motion";
 import { useEdgeSwipe } from "@/lib/edgeSwipe";
 import { mailToItems, personExtras, Reader, useActionWithUndo } from "@/components/mail/Reader";
 import { NewFolderDialog } from "@/components/mail/FolderDialog";
+import { COL_DEFAULT, ColumnDivider, LIST_MIN, NAV_MAX, NAV_MIN, READER_MIN, useMailCols } from "@/components/mail/ColumnDivider";
 import { indexInList, setListOrder, successor, useNeighbours } from "@/lib/listOrder";
 
 const BOX_TITLE: Record<string, MessageKey> = {
@@ -146,7 +147,7 @@ function EmptyMailboxes() {
   );
 }
 
-function ListPane({ box, activeId, onOpen, onMenu }: { box: string; activeId: number | null; onOpen: (id: number) => void; onMenu?: () => void }) {
+function ListPane({ box, activeId, onOpen, onMenu, menuLabel }: { box: string; activeId: number | null; onOpen: (id: number) => void; onMenu?: () => void; menuLabel?: string }) {
   const { t, locale } = useT();
   const navigate = useNavigate();
   const qc = useQueryClient();
@@ -314,8 +315,8 @@ function ListPane({ box, activeId, onOpen, onMenu }: { box: string; activeId: nu
       <div className="shrink-0 px-3 pt-3 pb-2 md:px-4">
         <div className="flex items-center gap-1">
           {onMenu && (
-            <button onClick={onMenu} className="-ml-1 rounded-xl p-2 text-muted hover:bg-surface-2 hover:text-fg" title={t("mail.mailboxes")}>
-              <MenuIcon className="size-5" />
+            <button onClick={onMenu} className="-ml-1 rounded-xl p-2 text-muted hover:bg-surface-2 hover:text-fg" title={menuLabel ?? t("mail.mailboxes")}>
+              {menuLabel ? <PanelLeft className="size-5" /> : <MenuIcon className="size-5" />}
             </button>
           )}
           <div className="min-w-0 flex-1">
@@ -543,6 +544,16 @@ export function MailPage() {
   const xl = useWide("(min-width: 1280px)");
   const allAccounts = useAccounts();
   const [drawer, setDrawer] = useState(false);
+  const [cols, setCols] = useMailCols();
+  // Room for the columns: the reader keeps READER_MIN, the list gives way first.
+  const [rootEl, setRootEl] = useState<HTMLDivElement | null>(null);
+  const [rootW, setRootW] = useState(() => window.innerWidth);
+  useEffect(() => {
+    if (!rootEl) return;
+    const ro = new ResizeObserver(() => setRootW(rootEl.clientWidth));
+    ro.observe(rootEl);
+    return () => ro.disconnect();
+  }, [rootEl]);
   const [newFolder, setNewFolder] = useState<number | null>(null);
   const act = useActionWithUndo();
 
@@ -746,19 +757,43 @@ export function MailPage() {
     );
   }
 
+  const navShown = xl && !cols.navHidden;
+  const navW = Math.min(NAV_MAX, Math.max(NAV_MIN, cols.nav));
+  const listMax = Math.max(LIST_MIN, rootW - (navShown ? navW : 0) - READER_MIN);
+  const listW = Math.min(listMax, Math.max(LIST_MIN, cols.list));
+  const colMenu = () => [
+    ...(xl
+      ? [{ label: cols.navHidden ? t("mail.cols.showNav") : t("mail.cols.hideNav"), icon: <PanelLeft />, onClick: () => setCols({ navHidden: !cols.navHidden }) }]
+      : []),
+    { label: t("mail.cols.reset"), icon: <RotateCw />, onClick: () => setCols(COL_DEFAULT) },
+  ];
+  // Dragging the mailbox column almost shut hides it; the list header then offers it again.
+  const resizeNav = (w: number) => (w < NAV_MIN - 70 ? setCols({ navHidden: true, nav: COL_DEFAULT.nav }) : setCols({ navHidden: false, nav: Math.min(NAV_MAX, Math.max(NAV_MIN, w)) }));
+  const resizeList = (w: number) => setCols({ list: Math.min(listMax, Math.max(LIST_MIN, w)) });
+
   return (
-    <div className="mail-root flex">
-      {xl && (
-        <aside className="w-[270px] shrink-0 overflow-y-auto border-r border-line px-3 py-4">
+    <div className="mail-root flex" ref={setRootEl}>
+      {navShown && (
+        <aside style={{ width: navW }} className="shrink-0 overflow-y-auto px-3 py-4">
           <button onClick={() => openCompose()} className="mb-3 flex h-11 w-full items-center justify-center gap-2 rounded-2xl bg-accent-gradient text-[15px] font-semibold text-white shadow-[0_8px_24px_-10px_var(--accent)]">
             <PenSquare className="size-4" /> {t("mail.newMail")}
           </button>
           <MailboxNav onNewFolder={(a) => setNewFolder(a.id)} />
         </aside>
       )}
-      <section className="w-[360px] shrink-0 border-r border-line lg:w-[400px]">
-        <ListPane box={box} activeId={id} onOpen={open} onMenu={xl ? undefined : () => setDrawer(true)} />
+      {navShown && (
+        <ColumnDivider label={t("mail.cols.navDivider")} width={navW} onResize={resizeNav} onEnd={resizeNav} onReset={() => setCols({ nav: COL_DEFAULT.nav, navHidden: false })} menu={colMenu} />
+      )}
+      <section style={{ width: listW }} className="shrink-0">
+        <ListPane
+          box={box}
+          activeId={id}
+          onOpen={open}
+          onMenu={!xl ? () => setDrawer(true) : cols.navHidden ? () => setCols({ navHidden: false }) : undefined}
+          menuLabel={xl && cols.navHidden ? t("mail.cols.showNav") : undefined}
+        />
       </section>
+      <ColumnDivider label={t("mail.cols.listDivider")} width={listW} onResize={resizeList} onEnd={resizeList} onReset={() => setCols({ list: COL_DEFAULT.list })} menu={colMenu} />
       <section className="min-w-0 flex-1">
         {id ? (
           <div key={id} className={cn("h-full", motion === "prev" ? "animate-step-prev" : motion === "next" ? "animate-step-next" : "animate-page-in")}>

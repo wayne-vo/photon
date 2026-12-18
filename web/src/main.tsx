@@ -5,7 +5,10 @@ import { queryClient } from "@/lib/api";
 import { App } from "./App";
 import { reloadForNewVersion } from "@/components/ErrorBoundary";
 import { handleLinkClicks } from "@/lib/links";
+import { installScrollbars } from "@/lib/scrollbars";
 import "./index.css";
+
+installScrollbars();
 
 // Vite reports chunks that vanished after an update; load the new version instead of failing.
 window.addEventListener("vite:preloadError", (e) => {

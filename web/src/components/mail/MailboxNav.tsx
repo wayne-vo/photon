@@ -282,6 +282,22 @@ export function MailboxNav({ onNavigate, onNewFolder }: { onNavigate?: () => voi
   };
   const d = overview.data;
   const accounts = d?.accounts.filter((a) => a.enabled) ?? [];
+  // The overview (All inboxes, Today, Unread, …) folds away for people who only look at one mailbox.
+  const [smartOpen, setSmartOpen] = useState(() => {
+    try {
+      return localStorage.getItem("photon.nav.smart") !== "0";
+    } catch {
+      return true;
+    }
+  });
+  const toggleSmart = () => {
+    setSmartOpen(!smartOpen);
+    try {
+      localStorage.setItem("photon.nav.smart", smartOpen ? "0" : "1");
+    } catch {
+      /* ignore */
+    }
+  };
   const smart: { box: string; icon: typeof Inbox; key: MessageKey; count?: number; color?: string }[] = [
     { box: "inbox", icon: Inbox, key: "mail.box.allInboxes", count: d?.counts.inbox, color: "var(--accent)" },
     { box: "today", icon: Sun, key: "mail.box.today", count: d?.counts.today, color: "#f59e0b" },
@@ -294,9 +310,25 @@ export function MailboxNav({ onNavigate, onNewFolder }: { onNavigate?: () => voi
     { box: "drafts", icon: FileText, key: "mail.box.drafts", count: d?.counts.drafts, color: "#8b5cf6" },
     { box: "sent", icon: Send, key: "mail.box.sent", color: "#0ea5e9" },
   ];
+  const smartCtx = contextMenu(() => [
+    { label: smartOpen ? t("menu.collapse") : t("menu.expand"), icon: smartOpen ? <ChevronRight /> : <ChevronDown />, onClick: toggleSmart },
+    { label: t("menu.markAllRead"), icon: <MailOpen />, onClick: () => void markBoxRead(qc, t, "inbox", area) },
+    { label: t("common.refresh"), icon: <RefreshCw />, onClick: () => void refresh(qc, t, {}) },
+  ]);
   return (
     <div>
-      <div className="space-y-0.5">
+      <div className="flex items-center gap-1 px-1" {...smartCtx}>
+        <button onClick={toggleSmart} aria-expanded={smartOpen} className="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-1.5 py-1 text-left">
+          <span className="min-w-0 flex-1 truncate text-[13.5px] font-bold text-muted">{t("mail.smartBoxes")}</span>
+          {!smartOpen && !!d?.counts.inbox && <span className="text-[12.5px] text-subtle tabular-nums">{d.counts.inbox}</span>}
+          {smartOpen ? <ChevronDown className="size-3.5 text-subtle" /> : <ChevronRight className="size-3.5 text-subtle" />}
+        </button>
+        {/* Lines the chevron up with the mailbox headers, which carry a "new folder" button there. */}
+        {onNewFolder && <span className="w-[22px] shrink-0" />}
+      </div>
+      {/* Folds with a glide: the grid row animates from 0fr to 1fr. */}
+      <div className={cn("grid transition-[grid-template-rows,opacity] duration-300 ease-[var(--ease-glide)]", smartOpen ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0")} inert={!smartOpen}>
+      <div className="mt-1 min-h-0 space-y-0.5 overflow-hidden">
         {smart.map((s) => (
           <Row
             key={s.box}
@@ -317,6 +349,7 @@ export function MailboxNav({ onNavigate, onNewFolder }: { onNavigate?: () => voi
           <Row to="/m/outbox" icon={CalendarClock} label={t("mail.box.outbox")} count={(d?.outbox.length ?? 0) + queued.length} color="#e5484d" onNavigate={onNavigate} />
         )}
         <Row to="/newsletters" icon={Newspaper} label={t("news.title")} color="#0d9488" onNavigate={onNavigate} end={false} />
+      </div>
       </div>
       {accounts.map((a) => (
         <AccountSection key={a.id} account={a} folders={d?.folders.filter((f) => f.accountId === a.id) ?? []} onNavigate={onNavigate} onNewFolder={onNewFolder} />

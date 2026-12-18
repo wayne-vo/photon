@@ -228,6 +228,62 @@ body::before {
   backdrop-filter: saturate(160%) blur(20px);
 }
 
+/*
+ * Scrollbars appear only while used (lib/scrollbars.ts sets .sb-show while scrolling or when the pointer is at the edge).
+ * Firefox/Chrome 121+ use scrollbar-color, Safari the ::-webkit-scrollbar parts. A transparent thumb keeps the layout steady.
+ */
+:root {
+  --sb-thumb: color-mix(in srgb, var(--fg) 28%, transparent);
+  --sb-thumb-hover: color-mix(in srgb, var(--fg) 45%, transparent);
+}
+@supports not selector(::-webkit-scrollbar) {
+  html.sb-auto,
+  html.sb-auto * {
+    scrollbar-width: thin;
+    scrollbar-color: transparent transparent;
+    transition: scrollbar-color 0.2s;
+  }
+  html.sb-auto .sb-show,
+  html.sb-auto.sb-show {
+    scrollbar-color: var(--sb-thumb) transparent;
+  }
+}
+@supports selector(::-webkit-scrollbar) {
+  html.sb-auto ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+    background: transparent;
+  }
+  html.sb-auto ::-webkit-scrollbar-track,
+  html.sb-auto ::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+  html.sb-auto ::-webkit-scrollbar-thumb {
+    background-color: transparent;
+    border: 3px solid transparent;
+    border-radius: 999px;
+    background-clip: padding-box;
+  }
+  html.sb-auto .sb-show::-webkit-scrollbar-thumb,
+  html.sb-auto.sb-show::-webkit-scrollbar-thumb {
+    background-color: var(--sb-thumb);
+  }
+  html.sb-auto .sb-show::-webkit-scrollbar-thumb:hover,
+  html.sb-auto.sb-show::-webkit-scrollbar-thumb:hover {
+    background-color: var(--sb-thumb-hover);
+  }
+}
+
+/* While a mail column is resized: the pointer keeps its shape and frames (the mail) don't swallow it. */
+html.col-resizing,
+html.col-resizing * {
+  cursor: col-resize !important;
+  user-select: none !important;
+}
+html.col-resizing iframe {
+  pointer-events: none;
+}
+
 .no-scrollbar::-webkit-scrollbar {
   display: none;
 }
