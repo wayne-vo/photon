@@ -1,0 +1,25 @@
+# Photon – docker compose stack
+#
+# 1. Set PHOTON_SECRET (openssl rand -hex 32) and PUBLIC_URL below (or in a .env file next to this one).
+# 2. docker compose up -d
+# 3. Point your reverse proxy at the host port and open PUBLIC_URL. The first account becomes admin.
+
+services:
+  photon:
+    image: ghcr.io/wayne-vo/photon:latest
+    container_name: photon
+    restart: unless-stopped
+    ports:
+      - "${PHOTON_PORT:-3000}:3000"
+    environment:
+      # Encrypts stored mailbox passwords. Never change it after the first start,
+      # otherwise every user has to add their mailboxes again.
+      PHOTON_SECRET: ${PHOTON_SECRET:?Set PHOTON_SECRET (openssl rand -hex 32)}
+      # The address users open Photon at, e.g. https://mail.example.com (needed for passkeys and push)
+      PUBLIC_URL: ${PUBLIC_URL:-}
+      TZ: ${TZ:-Europe/Berlin}
+    volumes:
+      - photon-data:/data
+
+volumes:
+  photon-data:

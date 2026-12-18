@@ -1,0 +1,205 @@
+import { useEffect, useState } from "react";
+import { NavLink, Outlet, useLocation } from "react-router";
+import { useQueryClient } from "@tanstack/react-query";
+import { Inbox, LogOut, MoreHorizontal, Settings, WifiOff } from "lucide-react";
+import { api, useMe } from "@/lib/api";
+import { useT, type MessageKey } from "@/lib/i18n";
+import { cn } from "./ui";
+import { ErrorBoundary } from "./ErrorBoundary";
+
+const mainNav: { to: string; key: MessageKey; icon: typeof Inbox; end?: boolean }[] = [
+  { to: "/", key: "nav.mail", icon: Inbox, end: true },
+];
+
+export function Logo({ className }: { className?: string }) {
+  return <img src="/icons/favicon.svg" alt="" className={cn("size-8 rounded-[10px]", className)} />;
+}
+
+/** Profile picture, or initials on the accent gradient. */
+export function Avatar({ name, userId, version, className }: { name: string; userId?: string; version?: number; className?: string }) {
+  const [failed, setFailed] = useState(false);
+  const initials = name
+    .split(/\s+/)
+    .map((p) => p[0])
+    .join("")
+    .slice(0, 2)
+    .toUpperCase();
+  if (userId && version && !failed) {
+    return (
+      <img
+        src={avatarUrl(userId, version)}
+        alt=""
+        onError={() => setFailed(true)}
+        className={cn("inline-block size-9 shrink-0 rounded-full bg-surface-2 object-cover", className)}
+      />
+    );
+  }
+  return (
+    <span className={cn("inline-flex size-9 shrink-0 items-center justify-center rounded-full bg-accent-gradient text-[13px] font-bold text-white", className)}>
+      {initials || "?"}
+    </span>
+  );
+}
+
+export const avatarUrl = (userId: string, version: number) => `/api/avatars/${encodeURIComponent(userId)}?v=${version}`;
+
+/** The signed-in user's picture. */
+export function MyAvatar({ className }: { className?: string }) {
+  const { user } = useMe();
+  return <Avatar name={user.displayName} userId={user.id} version={user.avatar} className={className} />;
+}
+
+export function useLogout() {
+  const qc = useQueryClient();
+  return async () => {
+    await api("/auth/logout", { method: "POST" }).catch(() => undefined);
+    // Cached lists and thumbnails belong to this account.
+    navigator.serviceWorker?.controller?.postMessage("clear");
+    qc.clear();
+    await qc.invalidateQueries({ queryKey: ["status"] });
+  };
+}
+
+function Sidebar() {
+  const { t } = useT();
+  const { user } = useMe();
+  const logout = useLogout();
+  return (
+    <aside className="group/side fixed inset-y-0 left-0 z-30 hidden w-[76px] flex-col border-r border-line glass pt-top md:flex lg:w-[248px]">
+      <div className="mt-2 flex h-16 shrink-0 items-center gap-2.5 px-5 lg:px-5">
+        <Logo />
+        <span className="hidden font-display text-[17px] font-extrabold tracking-tight lg:inline">Photon</span>
+      </div>
+      <nav className="no-scrollbar mt-2 flex-1 overflow-y-auto px-3 pb-3">
+        <div className="space-y-1">
+        {mainNav.map(({ to, key, icon: Icon, end }) => (
+          <NavLink
+            key={to}
+            to={to}
+            end={end}
+            title={t(key)}
+            className={({ isActive }) =>
+              cn(
+                "group flex h-11 items-center gap-3 rounded-xl px-3 text-[14.5px] font-semibold transition justify-center lg:justify-start",
+                isActive ? "bg-accent-soft text-accent" : "text-muted hover:bg-surface-2 hover:text-fg",
+              )
+            }
+          >
+            <Icon className="size-[20px] shrink-0" strokeWidth={2.1} />
+            <span className="hidden lg:inline">{t(key)}</span>
+          </NavLink>
+        ))}
+        </div>
+      </nav>
+      <div className="space-y-1 border-t border-line px-3 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+        <NavLink
+          to="/settings"
+          title={t("nav.settings")}
+          className={({ isActive }) =>
+            cn(
+              "flex h-11 items-center gap-3 rounded-xl px-3 text-[14.5px] font-semibold transition justify-center lg:justify-start",
+              isActive ? "bg-accent-soft text-accent" : "text-muted hover:bg-surface-2 hover:text-fg",
+            )
+          }
+        >
+          <Settings className="size-[20px] shrink-0" strokeWidth={2.1} />
+          <span className="hidden lg:inline">{t("nav.settings")}</span>
+        </NavLink>
+        <div className="flex items-center gap-3 rounded-xl px-1.5 py-1.5 justify-center lg:justify-start lg:px-2">
+          <NavLink to="/settings/profile" title={t("settings.profile")} className="shrink-0 rounded-full">
+            <MyAvatar />
+          </NavLink>
+          <div className="hidden min-w-0 flex-1 lg:block">
+            <div className="truncate text-[13.5px] font-semibold">{user.displayName}</div>
+            <div className="truncate text-[12px] text-subtle">@{user.username}</div>
+          </div>
+          <button
+            onClick={logout}
+            title={t("nav.logout")}
+            className="hidden rounded-lg p-2 text-muted hover:bg-surface-2 hover:text-fg lg:inline-flex"
+          >
+            <LogOut className="size-4" />
+          </button>
+        </div>
+      </div>
+    </aside>
+  );
+}
+
+function TabBar() {
+  const { t } = useT();
+  const items = [...mainNav, { to: "/settings", key: "nav.more" as MessageKey, icon: MoreHorizontal, end: false }];
+  return (
+    <nav id="tabbar" className="fixed inset-x-0 bottom-0 z-30 border-t border-line glass pb-[max(0.35rem,env(safe-area-inset-bottom))] md:hidden">
+      {/* Docked to the bottom edge like a native iOS tab bar. */}
+      <div className="mx-auto flex max-w-lg items-stretch justify-between px-2 pt-1.5">
+        {items.map(({ to, key, icon: Icon, end }) => (
+          <NavLink
+            key={to}
+            to={to}
+            end={end}
+            className={({ isActive }) =>
+              cn(
+                "flex flex-1 flex-col items-center justify-center gap-0.5 py-1 text-[10.5px] font-semibold transition",
+                isActive ? "text-accent" : "text-subtle active:text-fg",
+              )
+            }
+          >
+            <Icon className="size-[24px]" strokeWidth={2} />
+            {t(key)}
+          </NavLink>
+        ))}
+      </div>
+    </nav>
+  );
+}
+
+/** Small note while the device has no connection (lists then come from the offline cache). */
+function OfflineBanner() {
+  const { t } = useT();
+  const [offline, setOffline] = useState(() => typeof navigator !== "undefined" && !navigator.onLine);
+  useEffect(() => {
+    const on = () => setOffline(!navigator.onLine);
+    window.addEventListener("online", on);
+    window.addEventListener("offline", on);
+    return () => {
+      window.removeEventListener("online", on);
+      window.removeEventListener("offline", on);
+    };
+  }, []);
+  if (!offline) return null;
+  return (
+    <div className="pointer-events-none fixed inset-x-0 top-[calc(env(safe-area-inset-top)+0.5rem)] z-50 flex justify-center px-4">
+      <div className="flex items-center gap-2 rounded-full border border-line glass px-3.5 py-1.5 text-[13px] font-semibold shadow-float animate-fade-up">
+        <WifiOff className="size-4 text-warning" />
+        {t("offline.banner")}
+      </div>
+    </div>
+  );
+}
+
+export function Shell() {
+  const { pathname } = useLocation();
+  return (
+    <div className="min-h-dvh">
+      <Sidebar />
+      <main className="pt-safe md:pl-[76px] lg:pl-[248px]">
+        <div
+          key={pathname.split("/")[1]}
+          // The mail view uses the full width of big screens; settings stay narrower.
+          className={cn(
+            "mx-auto w-full px-4 pt-6 pb-32 sm:px-6 md:px-8 md:pt-10 md:pb-12",
+            pathname === "/" || pathname.startsWith("/m/") ? "max-w-[1920px] xl:px-10" : "max-w-7xl",
+          )}
+        >
+          {/* Keyed by path: navigating elsewhere clears an error. */}
+          <ErrorBoundary key={pathname}>
+            <Outlet />
+          </ErrorBoundary>
+        </div>
+      </main>
+      <TabBar />
+      <OfflineBanner />
+    </div>
+  );
+}
