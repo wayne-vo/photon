@@ -31,6 +31,9 @@ export function useNeighbours(id: number | null) {
   return id ? neighbours(id) : { prev: null, next: null, index: -1, total: order.length };
 }
 
+/** Position of a mail in the list, -1 when it isn't (or no longer) in it. */
+export const indexInList = (id: number) => order.indexOf(id);
+
 /** After a mail left the list: the one below it, else the one above. Removes it from the order. */
 export function successor(id: number) {
   const { prev, next } = neighbours(id);

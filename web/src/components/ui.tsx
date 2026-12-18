@@ -270,10 +270,10 @@ export function Modal({
   if (!open) return null;
   return createPortal(
     <div className="fixed inset-0 z-[70] flex items-end justify-center sm:items-center sm:p-6" role="dialog" aria-modal="true" aria-label={title}>
-      <div className="absolute inset-0 bg-black/40 backdrop-blur-sm animate-fade-up" onClick={onClose} />
+      <div className="absolute inset-0 bg-black/40 backdrop-blur-sm animate-backdrop-in" onClick={onClose} />
       <div
         ref={ref}
-        className="relative w-full max-w-lg rounded-t-[28px] border border-line bg-surface p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-float animate-fade-up sm:rounded-[28px] sm:pb-5"
+        className="relative w-full max-w-lg rounded-t-[28px] border border-line bg-surface p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-float animate-sheet sm:rounded-[28px] sm:pb-5"
       >
         <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-line-strong sm:hidden" />
         <div className="mb-4 flex items-center justify-between gap-3">

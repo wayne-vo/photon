@@ -47,7 +47,7 @@ export function Toaster() {
         key={t.id}
         role="status"
         className={cn(
-          "pointer-events-auto flex max-w-md items-center gap-3 rounded-2xl border border-line glass px-4 py-2.5 text-[14px] font-semibold shadow-float animate-fade-up",
+          "pointer-events-auto flex max-w-md items-center gap-3 rounded-2xl border border-line glass px-4 py-2.5 text-[14px] font-semibold shadow-float animate-sheet",
           t.tone === "danger" && "text-danger",
         )}
       >

@@ -10,9 +10,9 @@ import { contextMenu } from "@/components/Menu";
 import { cn } from "@/components/ui";
 import { groupOf, TaskRow, useTaskMenu } from "@/pages/tasks/TasksPage";
 
-function Card({ title, icon, to, action, children }: { title: string; icon: ReactNode; to?: string; action?: ReactNode; children: ReactNode }) {
+function Card({ title, icon, to, action, delay = 0, children }: { title: string; icon: ReactNode; to?: string; action?: ReactNode; delay?: number; children: ReactNode }) {
   return (
-    <section className="overflow-hidden rounded-3xl border border-line bg-surface shadow-card">
+    <section className="min-w-0 overflow-hidden rounded-3xl border border-line bg-surface shadow-card animate-rise-in" style={{ animationDelay: `${delay}ms` }}>
       <div className="flex items-center gap-2 px-4 pt-3.5 pb-2">
         <span className="text-accent [&>svg]:size-[18px]">{icon}</span>
         <h2 className="min-w-0 flex-1 truncate text-[15px] font-bold">{title}</h2>
@@ -88,15 +88,15 @@ export function TodayPage() {
   };
 
   return (
-    <div className="mx-auto max-w-5xl px-1 pb-28 md:pb-10">
-      <header className="mb-5 px-1">
+    <div className="mx-auto w-full max-w-5xl min-w-0 px-1 pb-28 md:pb-10">
+      <header className="mb-5 min-w-0 px-1 animate-rise-in">
         <p className="text-[14px] font-semibold text-muted">{new Date().toLocaleDateString(locale, { weekday: "long", day: "numeric", month: "long" })}</p>
-        <h1 className="font-display text-[28px] leading-tight font-extrabold tracking-tight md:text-[34px]">
+        <h1 className="font-display text-[28px] leading-tight font-extrabold tracking-tight break-words md:text-[34px]">
           {greeting}, {name}
         </h1>
       </header>
-      <div className="grid gap-4 lg:grid-cols-2">
-        <div className="space-y-4">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <div className="min-w-0 space-y-4">
           {hasDav && calendars.list.length > 0 && (
             <Card
               title={t("today.events")}
@@ -122,6 +122,7 @@ export function TodayPage() {
           {hasDav && taskLists.list.length > 0 && (
             <Card
               title={t("today.tasks")}
+              delay={60}
               icon={<ListTodo />}
               to="/tasks"
               action={
@@ -136,7 +137,7 @@ export function TodayPage() {
             </Card>
           )}
           {birthdays.length > 0 && (
-            <Card title={t("today.birthdays")} icon={<Cake />}>
+            <Card title={t("today.birthdays")} icon={<Cake />} delay={100}>
               {birthdays.map((o) => (
                 <button key={o.key} onClick={() => o.contactId && navigate(`/contacts/${o.contactId}`)} className="flex w-full items-center gap-3 border-t border-line px-4 py-2.5 text-left hover:bg-surface-2">
                   <Cake className="size-4 shrink-0 text-[#db2777]" />
@@ -155,8 +156,8 @@ export function TodayPage() {
             </Card>
           )}
         </div>
-        <div>
-          <Card title={t("today.unread")} icon={<Inbox />} to={boxPath("unread")}>
+        <div className="min-w-0">
+          <Card title={t("today.unread")} icon={<Inbox />} to={boxPath("unread")} delay={120}>
             {mails.length ? (
               mails.map((m) => (
                 <button key={m.id} onClick={() => navigate(boxPath("unread", m.id))} className="flex w-full items-center gap-3 border-t border-line px-4 py-2.5 text-left hover:bg-surface-2">

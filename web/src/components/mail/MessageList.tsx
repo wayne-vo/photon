@@ -4,6 +4,7 @@ import { useT } from "@/lib/i18n";
 import { accountName, displayName, initials, listDate, senderColor, type Account, type MessageSummary } from "@/lib/mail";
 import { cn } from "@/components/ui";
 import { usePref } from "@/lib/prefs";
+import { EASE_OUT_FAST, haptic, SPRING } from "@/lib/motion";
 
 /** Addresses without a picture this session (no second request). */
 const noPicture = new Set<string>();
@@ -40,17 +41,43 @@ export type SwipeKind = "delete" | "archive" | "read" | "flag" | "none";
 /**
  * Swipe on touch screens. Rows carry `touch-action: pan-y`, so a sideways finger stays with the row
  * (iOS would otherwise take the gesture and cancel it) while vertical scrolling still works.
- * Far enough → the row flies out and the action runs.
+ * The row follows the finger 1:1, gets heavier past the end (rubber band), and a quick flick counts
+ * as much as a long pull. Released past the mark, the row flies out in the direction it was going,
+ * then the list closes the gap (see useFlipList); otherwise it springs back.
  */
 function useSwipe(onLeft: (() => void) | undefined, onRight: (() => void) | undefined) {
   const [dx, setDx] = useState(0);
-  const [flying, setFlying] = useState<0 | 1 | -1>(0);
-  const start = useRef<{ x: number; y: number; id: number; locked?: "x" | "y"; dx: number } | null>(null);
+  const [mode, setMode] = useState<"drag" | "back" | "fly">("back");
+  const [armed, setArmed] = useState(false);
+  /** Which side's background shows; stays while the row springs back. */
+  const [side, setSide] = useState<-1 | 0 | 1>(0);
+  const settle = useRef<number | undefined>(undefined);
+  const justSwiped = useRef(false);
+  const start = useRef<{ x: number; y: number; id: number; locked?: "x" | "y"; dx: number; samples: { t: number; x: number }[]; armed: boolean } | null>(null);
   const width = useRef(360);
+  const flyTimer = useRef<number[]>([]);
+  useEffect(() => () => flyTimer.current.forEach((h) => window.clearTimeout(h)), []);
+  const threshold = () => Math.min(120, width.current * 0.32);
+
+  const rubber = (x: number, limit: number) => {
+    // Free up to the limit, then increasingly heavy.
+    const a = Math.abs(x);
+    if (a <= limit) return x;
+    const over = a - limit;
+    return Math.sign(x) * (limit + (over * 0.35) / (1 + over / 300));
+  };
+  const reset = () => {
+    setMode("back");
+    setDx(0);
+    setArmed(false);
+    window.clearTimeout(settle.current);
+    settle.current = window.setTimeout(() => setSide(0), 520);
+  };
+
   const handlers = {
     onPointerDown: (e: RPointerEvent) => {
-      if (e.pointerType !== "touch" || flying) return;
-      start.current = { x: e.clientX, y: e.clientY, id: e.pointerId, dx: 0 };
+      if (e.pointerType !== "touch" || mode === "fly") return;
+      start.current = { x: e.clientX, y: e.clientY, id: e.pointerId, dx: 0, samples: [{ t: e.timeStamp, x: e.clientX }], armed: false };
       width.current = (e.currentTarget as HTMLElement).offsetWidth || 360;
     },
     onPointerMove: (e: RPointerEvent) => {
@@ -59,55 +86,91 @@ function useSwipe(onLeft: (() => void) | undefined, onRight: (() => void) | unde
       const x = e.clientX - s.x;
       const y = e.clientY - s.y;
       if (!s.locked) {
-        if (Math.abs(x) > 8 && Math.abs(x) > Math.abs(y) * 1.2) {
+        if (Math.abs(x) > 8 && Math.abs(x) > Math.abs(y) * 1.2 && ((x < 0 && onLeft) || (x > 0 && onRight))) {
           s.locked = "x";
+          s.x = e.clientX - Math.sign(x) * 8; // no jump when the lock kicks in
           (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+          setMode("drag");
         } else if (Math.abs(y) > 10) s.locked = "y";
       }
-      if (s.locked === "x") {
-        const v = Math.max(onLeft ? -width.current : 0, Math.min(onRight ? width.current * 0.6 : 0, x));
-        s.dx = v;
-        setDx(v);
+      if (s.locked !== "x") return;
+      s.samples.push({ t: e.timeStamp, x: e.clientX });
+      if (s.samples.length > 6) s.samples.shift();
+      const raw = e.clientX - s.x;
+      let v = raw < 0 ? (onLeft ? rubber(raw, width.current * 0.75) : raw / 6) : onRight ? rubber(raw, width.current * 0.45) : raw / 6;
+      v = Math.max(-width.current, Math.min(width.current, v));
+      s.dx = v;
+      if (v !== 0) {
+        window.clearTimeout(settle.current);
+        setSide(v < 0 ? -1 : 1);
       }
+      const isArmed = Math.abs(v) > threshold() && (v < 0 ? !!onLeft : !!onRight);
+      if (isArmed !== s.armed) {
+        s.armed = isArmed;
+        setArmed(isArmed);
+        if (isArmed) haptic();
+      }
+      setDx(v);
     },
-    onPointerUp: () => {
+    onPointerUp: (e: RPointerEvent) => {
       const s = start.current;
       start.current = null;
-      const d = s?.dx ?? 0;
-      if (s?.locked === "x" && d < -Math.min(110, width.current * 0.3) && onLeft) {
-        // Flies out to the left, then the list drops it.
-        setFlying(-1);
-        setDx(-width.current);
-        window.setTimeout(onLeft, 180);
-        window.setTimeout(() => {
-          setFlying(0);
-          setDx(0);
-        }, 900);
+      if (!s || s.locked !== "x") return;
+      // The click that follows this pointerup must not open the mail.
+      justSwiped.current = true;
+      window.setTimeout(() => (justSwiped.current = false), 350);
+      const d = s.dx;
+      // Speed over the last few moves (px per ms); a flick counts like a long pull.
+      const first = s.samples[0];
+      const dt = Math.max(1, e.timeStamp - first.t);
+      const vel = (e.clientX - first.x) / dt;
+      const flickLeft = vel < -0.55 && d < -36;
+      const flickRight = vel > 0.55 && d > 36;
+      if (onLeft && d < 0 && (d < -threshold() || flickLeft)) {
+        if (!s.armed) haptic();
+        setMode("fly");
+        setDx(-width.current - 24);
+        // The action runs while the row is still on its way out; the list then closes the gap.
+        flyTimer.current.push(window.setTimeout(onLeft, 170));
+        // Safety net: if the row is still here much later (action failed), bring it back.
+        flyTimer.current.push(window.setTimeout(reset, 5000));
         return;
       }
-      if (s?.locked === "x" && d > 80 && onRight) onRight();
-      setDx(0);
+      if (onRight && d > 0 && (d > threshold() * 0.75 || flickRight)) {
+        if (!s.armed) haptic();
+        onRight();
+      }
+      reset();
     },
     onPointerCancel: () => {
       start.current = null;
-      setDx(0);
+      reset();
     },
   };
-  return { dx, flying, handlers, swiping: () => start.current?.locked === "x" };
+  return { dx, mode, armed, side, handlers, swiping: () => start.current?.locked === "x" || justSwiped.current };
 }
 
-function SwipeBack({ kind, dx, unread, flagged }: { kind: SwipeKind; dx: number; unread: boolean; flagged: boolean }) {
+function SwipeBack({ kind, side, dx, armed, unread, flagged }: { kind: SwipeKind; side: -1 | 1; dx: number; armed: boolean; unread: boolean; flagged: boolean }) {
   const icon = {
-    delete: <Trash2 className="size-5" />,
-    archive: <Archive className="size-5" />,
-    read: unread ? <MailOpen className="size-5" /> : <Mail className="size-5" />,
-    flag: <Star className={cn("size-5", !flagged && "fill-white")} />,
+    delete: <Trash2 className="size-[22px]" />,
+    archive: <Archive className="size-[22px]" />,
+    read: unread ? <MailOpen className="size-[22px]" /> : <Mail className="size-[22px]" />,
+    flag: <Star className={cn("size-[22px]", !flagged && "fill-white")} />,
     none: null,
   }[kind];
   const bg = { delete: "bg-danger", archive: "bg-accent-2", read: "bg-accent", flag: "bg-[#f97316]", none: "bg-surface-2" }[kind];
+  const a = Math.abs(dx);
+  // The icon waits at the edge, then rides along with the row once the swipe is armed.
+  const follow = armed ? Math.max(0, a - 76) : 0;
   return (
-    <div className={cn("absolute inset-0 flex items-center px-6 text-white", dx > 0 ? "justify-start" : "justify-end", bg)}>
-      <span style={{ transform: `scale(${Math.min(1.15, 0.7 + Math.abs(dx) / 260)})` }} className="transition-transform">
+    <div className={cn("absolute inset-0 flex items-center px-7 text-white", side > 0 ? "justify-start" : "justify-end", bg)}>
+      <span
+        style={{
+          transform: `translateX(${side > 0 ? follow : -follow}px) scale(${armed ? 1.12 : Math.min(0.95, 0.55 + a / 180)})`,
+          opacity: Math.min(1, a / 60),
+          transition: `transform .32s ${SPRING}, opacity .15s linear`,
+        }}
+      >
         {icon}
       </span>
     </div>
@@ -136,14 +199,14 @@ export function MessageRow({
   onDragStart?: (e: React.DragEvent) => void;
 }) {
   const { t, locale } = useT();
-  const { dx, flying, handlers, swiping } = useSwipe(selecting || swipeLeft === "none" ? undefined : onSwipeLeft, selecting || swipeRight === "none" ? undefined : onSwipeRight);
+  const { dx, mode, armed, side, handlers, swiping } = useSwipe(selecting || swipeLeft === "none" ? undefined : onSwipeLeft, selecting || swipeRight === "none" ? undefined : onSwipeRight);
   const ownSent = m.role === "sent" || m.role === "drafts";
   const who = ownSent ? (m.to[0] ? `${t("mail.to")} ${displayName(m.to[0])}` : t("mail.noRecipient")) : m.fromName || m.from;
   const unread = m.unreadCount > 0;
   const longPress = useRef<number | undefined>(undefined);
   return (
-    <div className="relative overflow-hidden">
-      {dx !== 0 && <SwipeBack kind={dx > 0 ? swipeRight : swipeLeft} dx={dx} unread={unread} flagged={m.flaggedAny} />}
+    <div data-flip={m.id} className="relative z-[1] overflow-hidden bg-surface">
+      {side !== 0 && <SwipeBack kind={side > 0 ? swipeRight : swipeLeft} side={side} dx={dx} armed={armed || mode === "fly"} unread={unread} flagged={m.flaggedAny} />}
       <div
         {...handlers}
         role="button"
@@ -168,8 +231,9 @@ export function MessageRow({
         onTouchCancel={() => window.clearTimeout(longPress.current)}
         onTouchEnd={() => window.clearTimeout(longPress.current)}
         style={{
-          transform: dx ? `translateX(${dx}px)` : undefined,
-          transition: flying ? "transform .18s ease-in" : dx ? "none" : "transform .2s ease-out",
+          transform: dx ? `translate3d(${dx}px,0,0)` : undefined,
+          transition: mode === "fly" ? `transform .26s ${EASE_OUT_FAST}` : mode === "drag" ? "none" : `transform .5s ${SPRING}, background-color .2s`,
+          willChange: mode === "drag" ? "transform" : undefined,
           WebkitTouchCallout: "none",
           touchAction: "pan-y",
         }}
