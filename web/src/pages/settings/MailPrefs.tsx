@@ -168,6 +168,17 @@ export function MailPrefsPage() {
   const [undo, setUndo] = usePref<number>("mail.undoSeconds", 10);
   const [follow, setFollow] = usePref<number>("mail.followUpDays", 3);
   const [start, setStart] = usePref<"mail" | "today">("startPage", "mail");
+  const [swipeLeft, setSwipeLeft] = usePref<string>("mail.swipeLeft", "delete");
+  const [swipeRight, setSwipeRight] = usePref<string>("mail.swipeRight", "read");
+  const swipeSelect = (value: string, set: (v: string) => void) => (
+    <select value={value} onChange={(e) => set(e.target.value)} className="h-9 rounded-xl border border-line bg-surface-2 px-2.5 text-[14px] font-semibold outline-none focus:border-accent">
+      {(["delete", "archive", "read", "flag", "none"] as const).map((k) => (
+        <option key={k} value={k}>
+          {t(`mailprefs.swipe.${k}`)}
+        </option>
+      ))}
+    </select>
+  );
   return (
     <div className="space-y-8">
       <PageHeader title={t("settings.mail")} subtitle={t("mailprefs.intro")} />
@@ -206,6 +217,12 @@ export function MailPrefsPage() {
           />
         </Row>
       </Card>
+      <Section title={t("mailprefs.swipe")} description={t("mailprefs.swipeIntro")}>
+        <Card className="divide-y divide-line">
+          <Row title={t("mailprefs.swipeLeft")}>{swipeSelect(swipeLeft, setSwipeLeft)}</Row>
+          <Row title={t("mailprefs.swipeRight")}>{swipeSelect(swipeRight, setSwipeRight)}</Row>
+        </Card>
+      </Section>
       <Notifications />
       <Templates />
     </div>

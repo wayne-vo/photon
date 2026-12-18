@@ -204,7 +204,7 @@ const ruleSchema = z.object({
   accountId: z.number().int().nullable().optional(),
   match: z.enum(["all", "any"]).default("all"),
   conditions: z
-    .array(z.object({ field: z.enum(["from", "to", "subject", "text", "any", "list"]), op: z.enum(["contains", "is", "endsWith", "startsWith", "notContains"]).default("contains"), value: z.string().max(500).default("") }))
+    .array(z.object({ field: z.enum(["from", "to", "subject", "text", "any", "list", "ai"]), op: z.enum(["contains", "is", "endsWith", "startsWith", "notContains"]).default("contains"), value: z.string().max(500).default("") }))
     .min(1)
     .max(20),
   actions: z

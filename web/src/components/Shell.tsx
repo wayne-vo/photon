@@ -1,7 +1,7 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState, useSyncExternalStore } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { BookUser, CalendarDays, Inbox, ListTodo, LogOut, MoreHorizontal, Settings, Sun, WifiOff } from "lucide-react";
+import { BookUser, CalendarDays, Inbox, ListTodo, LogOut, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Settings, Sparkles, Sun, WifiOff } from "lucide-react";
 import { closeDialog, useDialog } from "@/lib/dialogs";
 import { usePref } from "@/lib/prefs";
 import { api, useMe } from "@/lib/api";
@@ -25,6 +25,7 @@ const mainNav: { to: string; key: MessageKey; icon: typeof Inbox; end?: boolean;
   { to: "/tasks", key: "nav.tasks", icon: ListTodo, phone: true },
   // On phones the contacts sit under "Mehr" (five tabs at most).
   { to: "/contacts", key: "nav.contacts", icon: BookUser },
+  { to: "/claude", key: "nav.claude", icon: Sparkles },
 ];
 
 const EventDialog = lazy(() => import("@/pages/calendar/EventDialog").then((m) => ({ default: m.EventDialog })));
@@ -94,66 +95,99 @@ export function useLogout() {
   };
 }
 
+/** Collapsed app sidebar (icons only) – a per-device choice, so it lives in localStorage. */
+const SIDE_KEY = "photon.sidebar.collapsed";
+const sideListeners = new Set<() => void>();
+function useSidebarCollapsed(): [boolean, (v: boolean) => void] {
+  const v = useSyncExternalStore(
+    (l) => {
+      sideListeners.add(l);
+      return () => sideListeners.delete(l);
+    },
+    () => {
+      try {
+        return localStorage.getItem(SIDE_KEY) === "1";
+      } catch {
+        return false;
+      }
+    },
+  );
+  return [
+    v,
+    (next) => {
+      try {
+        localStorage.setItem(SIDE_KEY, next ? "1" : "0");
+      } catch {
+        /* private mode */
+      }
+      sideListeners.forEach((l) => l());
+    },
+  ];
+}
+
 function Sidebar() {
   const { t } = useT();
   const { pathname } = useLocation();
   const inMail = pathname === "/" || pathname.startsWith("/m/");
   const { user } = useMe();
   const logout = useLogout();
+  const [collapsed, setCollapsed] = useSidebarCollapsed();
+  // Below lg the bar is always narrow; from lg on it follows the user's choice.
+  const wide = !collapsed;
+  const label = wide ? "hidden lg:inline" : "hidden";
+  const item = (active: boolean) =>
+    cn(
+      "group flex h-11 items-center gap-3 rounded-xl px-3 text-[14.5px] font-semibold transition justify-center",
+      wide && "lg:justify-start",
+      active ? "bg-side-active text-side-active-fg" : "text-side-fg hover:bg-side-hover hover:text-white",
+    );
   return (
-    <aside className="group/side fixed inset-y-0 left-0 z-30 hidden w-[76px] flex-col border-r border-line glass pt-top md:flex lg:w-[248px]">
-      <div className="mt-2 flex h-16 shrink-0 items-center gap-2.5 px-5 lg:px-5">
-        <Logo />
-        <span className="hidden font-display text-[17px] font-extrabold tracking-tight lg:inline">Photon</span>
+    <aside
+      className={cn(
+        "fixed inset-y-0 left-0 z-30 hidden w-[76px] flex-col border-r border-side-line bg-side pt-top text-white transition-[width] duration-200 md:flex",
+        wide && "lg:w-[248px]",
+      )}
+    >
+      <div className={cn("mt-2 flex h-16 shrink-0 items-center gap-2.5 px-5", wide ? "lg:px-5" : "justify-center px-0")}>
+        <img src="/icons/logo-white.svg" alt="" className="size-8 shrink-0" />
+        <span className={cn("flex-1 font-display text-[18px] font-extrabold tracking-tight text-white", label)}>Photon</span>
+        <button
+          onClick={() => setCollapsed(true)}
+          title={t("nav.collapse")}
+          className={cn("rounded-lg p-1.5 text-side-fg hover:bg-side-hover hover:text-white", wide ? "hidden lg:inline-flex" : "hidden")}
+        >
+          <PanelLeftClose className="size-[18px]" />
+        </button>
       </div>
       <nav className="no-scrollbar mt-2 flex-1 overflow-y-auto px-3 pb-3">
         <div className="space-y-1">
-        {mainNav.map(({ to, key, icon: Icon, end }) => (
-          <NavLink
-            key={to}
-            to={to}
-            end={end}
-            title={t(key)}
-            className={({ isActive }) =>
-              cn(
-                "group flex h-11 items-center gap-3 rounded-xl px-3 text-[14.5px] font-semibold transition justify-center lg:justify-start",
-                isActive || (to === "/" && inMail) ? "bg-accent-soft text-accent" : "text-muted hover:bg-surface-2 hover:text-fg",
-              )
-            }
-          >
-            <Icon className="size-[20px] shrink-0" strokeWidth={2.1} />
-            <span className="hidden lg:inline">{t(key)}</span>
-          </NavLink>
-        ))}
+          {mainNav.map(({ to, key, icon: Icon, end }) => (
+            <NavLink key={to} to={to} end={end} title={t(key)} className={({ isActive }) => item(isActive || (to === "/" && inMail))}>
+              <Icon className="size-[20px] shrink-0" strokeWidth={2.1} />
+              <span className={label}>{t(key)}</span>
+            </NavLink>
+          ))}
         </div>
+        {collapsed && (
+          <button onClick={() => setCollapsed(false)} title={t("nav.expand")} className={cn(item(false), "mt-3 hidden w-full lg:flex")}>
+            <PanelLeftOpen className="size-[20px] shrink-0" strokeWidth={2.1} />
+          </button>
+        )}
       </nav>
-      <div className="space-y-1 border-t border-line px-3 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
-        <NavLink
-          to="/settings"
-          title={t("nav.settings")}
-          className={({ isActive }) =>
-            cn(
-              "flex h-11 items-center gap-3 rounded-xl px-3 text-[14.5px] font-semibold transition justify-center lg:justify-start",
-              isActive ? "bg-accent-soft text-accent" : "text-muted hover:bg-surface-2 hover:text-fg",
-            )
-          }
-        >
+      <div className="space-y-1 border-t border-side-line px-3 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+        <NavLink to="/settings" title={t("nav.settings")} className={({ isActive }) => item(isActive)}>
           <Settings className="size-[20px] shrink-0" strokeWidth={2.1} />
-          <span className="hidden lg:inline">{t("nav.settings")}</span>
+          <span className={label}>{t("nav.settings")}</span>
         </NavLink>
-        <div className="flex items-center gap-3 rounded-xl px-1.5 py-1.5 justify-center lg:justify-start lg:px-2">
-          <NavLink to="/settings/profile" title={t("settings.profile")} className="shrink-0 rounded-full">
+        <div className={cn("flex items-center gap-3 rounded-xl px-1.5 py-1.5 justify-center", wide && "lg:justify-start lg:px-2")}>
+          <NavLink to="/settings/profile" title={t("settings.profile")} className="shrink-0 rounded-full ring-2 ring-white/10">
             <MyAvatar />
           </NavLink>
-          <div className="hidden min-w-0 flex-1 lg:block">
-            <div className="truncate text-[13.5px] font-semibold">{user.displayName}</div>
-            <div className="truncate text-[12px] text-subtle">@{user.username}</div>
+          <div className={cn("min-w-0 flex-1", wide ? "hidden lg:block" : "hidden")}>
+            <div className="truncate text-[13.5px] font-semibold text-white">{user.displayName}</div>
+            <div className="truncate text-[12px] text-side-fg">@{user.username}</div>
           </div>
-          <button
-            onClick={logout}
-            title={t("nav.logout")}
-            className="hidden rounded-lg p-2 text-muted hover:bg-surface-2 hover:text-fg lg:inline-flex"
-          >
+          <button onClick={logout} title={t("nav.logout")} className={cn("rounded-lg p-2 text-side-fg hover:bg-side-hover hover:text-white", wide ? "hidden lg:inline-flex" : "hidden")}>
             <LogOut className="size-4" />
           </button>
         </div>
@@ -271,11 +305,12 @@ export function Shell() {
     void (unread ? n.setAppBadge?.(unread) : n.clearAppBadge?.())?.catch(() => undefined);
   }, [unread]);
   // Full-height pages (own scrolling panes): mail, contacts, calendar.
-  const mail = pathname === "/" || pathname.startsWith("/m/") || pathname === "/mailboxes" || pathname.startsWith("/contacts") || pathname.startsWith("/calendar") || pathname.startsWith("/tasks");
+  const mail = pathname === "/" || pathname.startsWith("/m/") || pathname === "/mailboxes" || pathname.startsWith("/contacts") || pathname.startsWith("/calendar") || pathname.startsWith("/tasks") || pathname.startsWith("/claude");
+  const [collapsed] = useSidebarCollapsed();
   return (
     <div className="min-h-dvh">
       <Sidebar />
-      <main className="pt-safe md:pl-[76px] lg:pl-[248px]">
+      <main className={cn("pt-safe md:pl-[76px]", !collapsed && "lg:pl-[248px]")}>
         {mail ? (
           <ErrorBoundary key={pathname.split("/")[1] || "mail"}>
             <Outlet />

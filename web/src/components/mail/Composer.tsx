@@ -2,8 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent }
 import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  Bold, CalendarClock, ChevronDown, Clock, FileText, Italic, Link2, List, ListOrdered, Loader2, Maximize2, Minimize2, Paperclip, Quote, Send, Trash2, Underline, X,
+  Bold, CalendarClock, ChevronDown, Clock, FileText, Italic, Link2, List, ListOrdered, Loader2, Maximize2, Minimize2, Paperclip, Quote, Send, Sparkles, Trash2, Underline, X,
 } from "lucide-react";
+import { ComposerAiBar, useComposerAi } from "@/components/ai/ComposerAi";
 import { api, ApiError } from "@/lib/api";
 import { closeCompose, openCompose, signatureFor, useCompose, type ComposeAttachment, type ComposeState } from "@/lib/compose";
 import { errorMessage, useT } from "@/lib/i18n";
@@ -248,6 +249,23 @@ function ComposerWindow({ initial }: { initial: ComposeState }) {
     if (!sig && blank && prev?.previousElementSibling) prev.remove();
   }, [sender, accounts.data, initial.html, initial.kind]);
 
+  // Claude: the bar above the toolbar; a reply idea from the reader starts writing at once.
+  const [aiOpen, setAiOpen] = useState(!!initial.ai);
+  const ai = useComposerAi({
+    editor,
+    replyToId: s.replyToId,
+    to: [...s.to, ...s.cc].map((p) => (p.name ? `${p.name} <${p.address}>` : p.address)),
+    subject: s.subject,
+    setSubject: (subject) => set({ subject }),
+    onChange: () => (dirty.current = true),
+  });
+  const aiStarted = useRef(false);
+  useEffect(() => {
+    if (!initial.ai || aiStarted.current) return;
+    aiStarted.current = true;
+    void ai.run("draft", initial.ai.instruction);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
   const payload = useCallback(() => {
     const html = editor.current?.innerHTML ?? "";
     return {
@@ -378,6 +396,10 @@ function ComposerWindow({ initial }: { initial: ComposeState }) {
     if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
       e.preventDefault();
       void send();
+    }
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "j") {
+      e.preventDefault();
+      setAiOpen((o) => !o);
     }
     if (e.key === "Escape") void close(true);
   };
@@ -515,7 +537,25 @@ function ComposerWindow({ initial }: { initial: ComposeState }) {
           )}
         </div>
 
+        {aiOpen && (
+          <ComposerAiBar
+            ai={ai}
+            onClose={() => {
+              ai.stop();
+              setAiOpen(false);
+              editor.current?.focus();
+            }}
+            hasText={() => !!editor.current && (editor.current.innerText || "").trim().length > 0}
+          />
+        )}
         <div className="flex items-center gap-1 border-t border-line px-2 py-1.5 pb-[max(0.4rem,env(safe-area-inset-bottom))]">
+          <button
+            onClick={() => setAiOpen(!aiOpen)}
+            title={`${t("ai.compose.title")} (⌘J)`}
+            className={cn("rounded-lg p-2", aiOpen ? "bg-accent-soft text-accent" : "text-accent hover:bg-accent-soft")}
+          >
+            <Sparkles className={cn("size-[18px]", ai.busy && "animate-pulse")} />
+          </button>
           <button onClick={() => fileInput.current?.click()} className="rounded-lg p-2 text-muted hover:bg-surface-2 hover:text-fg" title={t("mail.attach")}>
             <Paperclip className="size-[18px]" />
           </button>

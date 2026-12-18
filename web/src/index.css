@@ -32,6 +32,13 @@
   --warning-soft: rgba(214, 138, 0, 0.12);
   --shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 8px 24px -12px rgba(15, 23, 42, 0.12);
   --shadow-lg: 0 24px 60px -24px rgba(15, 23, 42, 0.3);
+  /* App sidebar: dark in both themes, the white logo on top. */
+  --side-bg: #0b1120;
+  --side-line: rgba(255, 255, 255, 0.07);
+  --side-fg: rgba(255, 255, 255, 0.64);
+  --side-hover: rgba(255, 255, 255, 0.07);
+  --side-active: rgba(96, 165, 250, 0.18);
+  --side-active-fg: #ffffff;
   color-scheme: light;
 }
 
@@ -60,6 +67,8 @@
   --warning-soft: rgba(255, 178, 36, 0.14);
   --shadow: 0 1px 0 rgba(255, 255, 255, 0.03) inset, 0 10px 30px -14px rgba(0, 0, 0, 0.6);
   --shadow-lg: 0 30px 80px -30px rgba(0, 0, 0, 0.8);
+  --side-bg: #05070e;
+  --side-line: rgba(255, 255, 255, 0.06);
   color-scheme: dark;
 }
 
@@ -91,6 +100,12 @@
   --color-success-soft: var(--success-soft);
   --color-warning: var(--warning);
   --color-warning-soft: var(--warning-soft);
+  --color-side: var(--side-bg);
+  --color-side-line: var(--side-line);
+  --color-side-fg: var(--side-fg);
+  --color-side-hover: var(--side-hover);
+  --color-side-active: var(--side-active);
+  --color-side-active-fg: var(--side-active-fg);
   --shadow-card: var(--shadow);
   --shadow-float: var(--shadow-lg);
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", system-ui, sans-serif;
@@ -341,4 +356,25 @@ body::before {
   .mail-root > section:first-of-type {
     display: none !important;
   }
+}
+
+/* Claude writing into the editor: a caret blinks after the last line. */
+@keyframes ai-caret {
+  50% {
+    opacity: 0;
+  }
+}
+.compose-editor [data-ai] > :last-child::after {
+  content: "";
+  display: inline-block;
+  width: 0.45em;
+  height: 1.05em;
+  margin-left: 2px;
+  vertical-align: -0.15em;
+  border-radius: 2px;
+  background: var(--accent);
+  animation: ai-caret 1s steps(1) infinite;
+}
+.compose-editor [data-ai] {
+  color: var(--muted);
 }

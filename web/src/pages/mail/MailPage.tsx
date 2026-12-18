@@ -2,8 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import {
-  Archive, CheckSquare, Copy, Filter, CornerUpRight, FolderInput, Inbox, Reply, ReplyAll, UserSearch, ListFilter, Mail, MailOpen, Menu as MenuIcon, PenSquare, Pencil, RefreshCw, RotateCw, Search, Send, Settings, Star, Trash2, X,
+  Archive, CheckSquare, Copy, Filter, CornerUpRight, FolderInput, Inbox, Reply, ReplyAll, UserSearch, ListFilter, Mail, MailOpen, Menu as MenuIcon, PenSquare, Pencil, RefreshCw, RotateCw, Search, Send, Settings, Sparkles, Star, Trash2, X,
 } from "lucide-react";
+import { useAiReady } from "@/lib/ai";
+import { TriageDialog } from "@/components/ai/TriageDialog";
 import { api } from "@/lib/api";
 import { errorMessage, useT, type MessageKey } from "@/lib/i18n";
 import { boxPath, DRAG_MIME, invalidateMail, type DragMails, type MessageBody, useAccounts, useMessageList, useOverview, type MessageSummary } from "@/lib/mail";
@@ -14,9 +16,10 @@ import { toast } from "@/components/Toast";
 import { copyText } from "@/components/Menu";
 import { Button, Spinner, cn } from "@/components/ui";
 import { MailboxNav, folderName } from "@/components/mail/MailboxNav";
-import { LoadMore, MessageRow } from "@/components/mail/MessageList";
+import { LoadMore, MessageRow, type SwipeKind } from "@/components/mail/MessageList";
 import { mailToItems, personExtras, Reader, useActionWithUndo } from "@/components/mail/Reader";
 import { NewFolderDialog } from "@/components/mail/FolderDialog";
+import { setListOrder, successor, useNeighbours } from "@/lib/listOrder";
 
 const BOX_TITLE: Record<string, MessageKey> = {
   inbox: "mail.box.allInboxes", today: "mail.box.today", unread: "mail.box.unread", vip: "mail.box.vip", flagged: "mail.box.flagged",
@@ -131,6 +134,8 @@ function ListPane({ box, activeId, onOpen, onMenu }: { box: string; activeId: nu
   const [onlyUnread, setOnlyUnread] = useState(false);
   const [threads] = usePref<boolean>("mail.threads", true);
   const [categories] = usePref<boolean>("mail.categories", true);
+  const [swipeLeft] = usePref<SwipeKind>("mail.swipeLeft", "delete");
+  const [swipeRight] = usePref<SwipeKind>("mail.swipeRight", "read");
   const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const lastClicked = useRef<number | null>(null);
@@ -138,6 +143,9 @@ function ListPane({ box, activeId, onOpen, onMenu }: { box: string; activeId: nu
   const [searchingServer, setSearchingServer] = useState(false);
   const act = useActionWithUndo();
   const menu = useMenu();
+  const { ready: aiReady } = useAiReady();
+  const [triage, setTriage] = useState(false);
+  const closeTriage = useCallback(() => setTriage(false), []);
   const searching = !!query;
   const list = useMessageList({ box: searching ? "search" : box, q: query, category: box === "inbox" || box.startsWith("inbox:") ? category : "", unread: onlyUnread, threads });
 
@@ -157,6 +165,10 @@ function ListPane({ box, activeId, onOpen, onMenu }: { box: string; activeId: nu
     const ids = new Set(l.map((m) => m.id));
     return [...l, ...serverHits.filter((m) => !ids.has(m.id))];
   }, [list.data, serverHits]);
+  // The reader steps through this list (previous/next, next mail after deleting).
+  useEffect(() => {
+    if (box !== "outbox") setListOrder(messages.filter((m) => m.role !== "drafts").map((m) => m.id));
+  }, [messages, box]);
   const accountById = useMemo(() => new Map((accounts.data ?? []).map((a) => [a.id, a])), [accounts.data]);
   const multiAccount = (overview.data?.accounts.length ?? 0) > 1;
   const isFolder = box.startsWith("folder:");
@@ -201,11 +213,23 @@ function ListPane({ box, activeId, onOpen, onMenu }: { box: string; activeId: nu
     await act(ids, action, label);
   };
 
+  const swipe = async (m: MessageSummary, kind: SwipeKind) => {
+    const ids = await threadIds([m.id]);
+    if (kind === "delete") return act(ids, m.role === "trash" ? "purge" : "delete", m.role === "trash" ? t("mail.done.deletedForever") : t("mail.done.deleted"));
+    if (kind === "archive") return act(ids, "archive", t("mail.done.archived"));
+    if (kind === "flag") return act(ids, m.flaggedAny ? "unflag" : "flag", m.flaggedAny ? t("mail.done.unflagged") : t("mail.done.flagged"));
+    if (kind === "read") return act(ids, m.unreadCount ? "seen" : "unseen", m.unreadCount ? t("mail.done.read") : t("mail.done.unread"));
+  };
   const answer = async (m: MessageSummary, kind: "reply" | "all" | "forward") => {
     if (!accounts.data) return;
     const b = await api<MessageBody>(`/mail/messages/${m.id}`).catch(() => null);
     if (!b) return;
     openCompose(kind === "forward" ? forwardFrom(b, accounts.data, t, locale) : replyFrom(b, accounts.data, kind === "all", t, locale));
+  };
+  const claudeReply = async (m: MessageSummary) => {
+    if (!accounts.data) return;
+    const b = await api<MessageBody>(`/mail/messages/${m.id}`).catch(() => null);
+    if (b) openCompose({ ...replyFrom(b, accounts.data, false, t, locale), ai: {} });
   };
   const rowMenu = (m: MessageSummary, x: number, y: number) => {
     const moveTargets = (overview.data?.folders ?? []).filter((f) => f.accountId === m.accountId && f.selectable && !["all", "flagged", "important"].includes(f.role) && f.id !== m.folderId);
@@ -217,6 +241,12 @@ function ListPane({ box, activeId, onOpen, onMenu }: { box: string; activeId: nu
             { label: t("mail.reply"), icon: <Reply />, onClick: () => void answer(m, "reply") },
             { label: t("mail.replyAll"), icon: <ReplyAll />, onClick: () => void answer(m, "all") },
             { label: t("mail.forward"), icon: <CornerUpRight />, onClick: () => void answer(m, "forward") },
+            ...(aiReady && m.role !== "sent"
+              ? [
+                  { label: t("ai.replyWithClaude"), icon: <Sparkles />, separator: true, onClick: () => void claudeReply(m) },
+                  { label: t("ai.summarize"), icon: <Sparkles />, onClick: () => navigate(boxPath(box, m.id), { state: { summarize: true } }) },
+                ]
+              : []),
           ]),
       { label: m.unreadCount ? t("mail.markRead") : t("mail.markUnread"), icon: m.unreadCount ? <MailOpen /> : <Mail />, separator: m.role !== "drafts", onClick: async () => act(await threadIds([m.id]), m.unreadCount ? "seen" : "unseen", m.unreadCount ? t("mail.done.read") : t("mail.done.unread")) },
       { label: m.flaggedAny ? t("mail.unflag") : t("mail.flag"), icon: <Star />, onClick: async () => act(await threadIds([m.id]), m.flaggedAny ? "unflag" : "flag", m.flaggedAny ? t("mail.done.unflagged") : t("mail.done.flagged")) },
@@ -263,6 +293,11 @@ function ListPane({ box, activeId, onOpen, onMenu }: { box: string; activeId: nu
             </button>
           ) : (
             <>
+              {aiReady && box !== "outbox" && box !== "drafts" && (
+                <button onClick={() => setTriage(true)} disabled={!messages.length} className="rounded-xl p-2 text-accent hover:bg-accent-soft disabled:opacity-40" title={t("ai.triage.title")}>
+                  <Sparkles className="size-[19px]" />
+                </button>
+              )}
               <button onClick={() => setSelecting(true)} className="rounded-xl p-2 text-muted hover:bg-surface-2 hover:text-fg" title={t("mail.select")}>
                 <CheckSquare className="size-[19px]" />
               </button>
@@ -378,8 +413,10 @@ function ListPane({ box, activeId, onOpen, onMenu }: { box: string; activeId: nu
                 selecting={selecting}
                 onOpen={() => (m.role === "drafts" ? void api(`/mail/messages/${m.id}`).then((b) => openCompose(draftFrom(b as never))) : onOpen(m.id))}
                 onToggleSelect={(shift) => toggle(m.id, shift)}
-                onSwipeLeft={async () => act(await threadIds([m.id]), "archive", t("mail.done.archived"))}
-                onSwipeRight={async () => act(await threadIds([m.id]), m.unreadCount ? "seen" : "unseen", m.unreadCount ? t("mail.done.read") : t("mail.done.unread"))}
+                swipeLeft={swipeLeft}
+                swipeRight={swipeRight}
+                onSwipeLeft={() => void swipe(m, swipeLeft)}
+                onSwipeRight={() => void swipe(m, swipeRight)}
                 onContext={(x, y) => rowMenu(m, x, y)}
                 onDragStart={(e) => {
                   // Several selected mails move together; else the dragged one.
@@ -429,6 +466,7 @@ function ListPane({ box, activeId, onOpen, onMenu }: { box: string; activeId: nu
         )}
       </div>
       {menu.node}
+      {triage && <TriageDialog messages={messages} expand={threadIds} onClose={closeTriage} />}
     </div>
   );
 }
@@ -456,7 +494,9 @@ export function MailPage() {
   const [newFolder, setNewFolder] = useState<number | null>(null);
   const act = useActionWithUndo();
 
-  const open = useCallback((mid: number) => navigate(boxPath(box, mid)), [navigate, box]);
+  // Stepping between mails replaces the history entry: "back" leads to the list, not through every mail.
+  const open = useCallback((mid: number, replace = false) => navigate(boxPath(box, mid), { replace }), [navigate, box]);
+  const nb = useNeighbours(id);
   const back = useCallback(() => navigate(box === "inbox" ? "/" : boxPath(box)), [navigate, box]);
 
   // Keyboard shortcuts (computer and iPad with keyboard).
@@ -465,14 +505,16 @@ export function MailPage() {
       const el = e.target as HTMLElement;
       if (e.metaKey || e.ctrlKey || e.altKey || el.closest("input,textarea,[contenteditable=true],select")) return;
       if (document.querySelector('[role="dialog"],[role="menu"]')) return;
-      const rows = [...document.querySelectorAll<HTMLElement>("[data-id]")];
-      const idx = rows.findIndex((r) => Number(r.dataset.id) === id);
       const go = (d: number) => {
-        const r = rows[idx < 0 ? 0 : idx + d];
-        if (r) {
-          open(Number(r.dataset.id));
-          r.scrollIntoView({ block: "nearest" });
-        }
+        const target = id ? (d > 0 ? nb.next : nb.prev) : Number(document.querySelector<HTMLElement>("[data-id]")?.dataset.id) || null;
+        if (!target) return;
+        open(target, !!id);
+        document.querySelector(`[data-id="${target}"]`)?.scrollIntoView({ block: "nearest" });
+      };
+      const after = () => {
+        const n = id ? successor(id) : null;
+        if (n) open(n, true);
+        else back();
       };
       switch (e.key) {
         case "j":
@@ -490,12 +532,20 @@ export function MailPage() {
           document.getElementById("mail-search")?.focus();
           break;
         case "e":
-          if (id) void act([id], "archive", t("mail.done.archived")).then(() => go(1));
+          if (id) {
+            const cur = id;
+            after();
+            void act([cur], "archive", t("mail.done.archived"));
+          }
           break;
         case "#":
         case "Delete":
         case "Backspace":
-          if (id) void act([id], "delete", t("mail.done.deleted")).then(() => go(1));
+          if (id) {
+            const cur = id;
+            after();
+            void act([cur], "delete", t("mail.done.deleted"));
+          }
           break;
         case "u":
           if (id) void act([id], "unseen", t("mail.done.unread"));
@@ -518,7 +568,7 @@ export function MailPage() {
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [id, open, back, act, t]);
+  }, [id, nb, open, back, act, t]);
 
   if (!wide && boxes) {
     return (
@@ -549,19 +599,21 @@ export function MailPage() {
   }
 
   const done = () => {
-    // After archiving/deleting the open mail: next one in the list (computer) or back (phone).
-    if (!wide) return back();
-    const rows = [...document.querySelectorAll<HTMLElement>("[data-id]")];
-    const idx = rows.findIndex((r) => Number(r.dataset.id) === id);
-    const next = rows[idx + 1] ?? rows[idx - 1];
-    if (next && Number(next.dataset.id) !== id) open(Number(next.dataset.id));
+    // After archiving/deleting the open mail: the reader stays and shows the next one in the list.
+    const next = id ? successor(id) : null;
+    if (next && next !== id) open(next, true);
     else back();
+  };
+  const step = {
+    onPrev: nb.prev ? () => open(nb.prev!, true) : undefined,
+    onNext: nb.next ? () => open(nb.next!, true) : undefined,
+    position: nb.index >= 0 ? { index: nb.index, total: nb.total } : undefined,
   };
 
   if (!wide) {
     return (
       <div className="mail-root">
-        {id ? <Reader id={id} onBack={back} onDone={done} /> : <ListPane box={box} activeId={null} onOpen={open} onMenu={() => navigate("/mailboxes")} />}
+        {id ? <Reader id={id} onBack={back} onDone={done} {...step} /> : <ListPane box={box} activeId={null} onOpen={open} onMenu={() => navigate("/mailboxes")} />}
         {!id && (
           <button
             onClick={() => openCompose()}
@@ -591,7 +643,7 @@ export function MailPage() {
       </section>
       <section className="min-w-0 flex-1">
         {id ? (
-          <Reader id={id} onDone={done} />
+          <Reader id={id} onDone={done} {...step} />
         ) : (
           <div className="flex h-full flex-col items-center justify-center gap-2 text-subtle">
             <Mail className="size-12 opacity-30" />

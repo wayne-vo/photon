@@ -15,6 +15,8 @@ import { adminRoutes } from "./routes/admin.js";
 import { avatarRoutes } from "./routes/avatars.js";
 import { mailRoutes } from "./routes/mail.js";
 import { davRoutes } from "./routes/dav.js";
+import { aiRoutes } from "./routes/ai.js";
+import { AiError, pruneCache } from "./ai/claude.js";
 import * as dav from "./dav/sync.js";
 import { MailError } from "./mail/credentials.js";
 import * as sync from "./mail/sync.js";
@@ -44,7 +46,8 @@ const api = new Hono<AppEnv>()
   .route("/admin", adminRoutes)
   .route("/avatars", avatarRoutes)
   .route("/mail", mailRoutes)
-  .route("/dav", davRoutes);
+  .route("/dav", davRoutes)
+  .route("/ai", aiRoutes);
 
 api.notFound((c) => c.json({ error: "not_found" }, 404));
 
@@ -56,6 +59,7 @@ app.onError((err, c) => {
     return c.json({ error: "validation", issues: err.issues.map((i) => ({ path: i.path.join("."), message: i.message })) }, 400);
   }
   if (err instanceof MailError) return c.json({ error: err.code }, err.status);
+  if (err instanceof AiError) return c.json({ error: err.code, detail: err.message !== err.code ? err.message : undefined }, err.status);
   if (err instanceof dav.DavError) return c.json({ error: err.code, detail: err.message !== err.code ? err.message : undefined }, err.status);
   if (err instanceof SyntaxError) return c.json({ error: "invalid_json" }, 400);
   console.error("[photon]", err);
@@ -94,6 +98,8 @@ serve({ fetch: app.fetch, port: config.port, hostname: config.host, serverOption
   sync.startAll();
   dav.onChange((userId) => sync.emit({ type: "dav", userId }));
   dav.startAll();
+  pruneCache();
+  setInterval(pruneCache, 24 * 3600_000).unref();
   console.log(`[photon] ${config.version} listening on http://${info.address}:${info.port}`);
   if (!config.publicUrl) console.warn("[photon] PUBLIC_URL is not set. Set it to the address users open Photon at.");
 });
