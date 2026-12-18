@@ -7,6 +7,7 @@
  * The choice is stored per device (localStorage): the iPhone may want Brave while the Mac keeps its default.
  */
 import { useSyncExternalStore } from "react";
+import { openCompose } from "./compose";
 
 export type LinkBrowser = "app" | "brave" | "safari" | "chrome" | "firefox" | "edge";
 
@@ -106,4 +107,55 @@ export function handleLinkClicks(doc: Document) {
   };
   doc.addEventListener("click", onClick);
   return () => doc.removeEventListener("click", onClick);
+}
+
+/**
+ * Mail iframes run without scripts, and WebKit then fires no click listener inside them at all –
+ * not even one added from the app. So the links are rewritten in place instead: a link for the chosen
+ * browser gets its scheme URL and target=_top (the iframe allows top navigation on a tap only; iOS hands
+ * the scheme to the other app and Photon stays). Every other link is forced to open in a new sheet, so a
+ * mail's own target=_top can never navigate Photon away.
+ */
+export function rewriteLinks(doc: Document) {
+  const browser = getLinkBrowser();
+  doc.querySelectorAll<HTMLAnchorElement | HTMLAreaElement>("a[href], area[href]").forEach((a) => {
+    const raw = a.getAttribute("href") ?? "";
+    if (/^mailto:/i.test(raw)) {
+      // Same-document jump in the app window: no reload, the hashchange handler opens the composer.
+      a.setAttribute("href", `${location.href.split("#")[0]}#compose=${encodeURIComponent(raw)}`);
+      a.setAttribute("target", "_top");
+      return;
+    }
+    const target = browserUrl(a.href, browser);
+    if (target) {
+      a.setAttribute("href", target);
+      a.setAttribute("target", "_top");
+    } else a.setAttribute("target", "_blank");
+  });
+}
+
+/** Opens Photon's composer for a mailto: link. */
+export function openMailto(href: string) {
+  try {
+    const u = new URL(href);
+    const to = decodeURIComponent(u.pathname)
+      .split(",")
+      .filter(Boolean)
+      .map((address) => ({ name: "", address: address.trim().toLowerCase() }));
+    openCompose({ to, subject: u.searchParams.get("subject") ?? "", html: (u.searchParams.get("body") ?? "").replace(/</g, "&lt;").replace(/\n/g, "<br>") });
+  } catch {
+    /* malformed link */
+  }
+}
+
+/** mailto: links from mail iframes arrive as #compose=<mailto>; open the composer and drop the hash again. */
+export function handleComposeHash() {
+  const check = () => {
+    const m = /^#compose=(.+)$/.exec(location.hash);
+    if (!m) return;
+    history.replaceState(history.state, "", location.pathname + location.search);
+    openMailto(decodeURIComponent(m[1]));
+  };
+  window.addEventListener("hashchange", check);
+  check();
 }
