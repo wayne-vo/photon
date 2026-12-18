@@ -10,7 +10,15 @@ Intersphere (wayne-vo/intersphere); the mail ideas come from Stephan Baartz's "P
   - `totp.ts` / `twofactor.ts` – TOTP 2FA, recovery codes, login challenges; `cli.ts reset-2fa <user>` for lockouts.
   - `passkeys.ts` – WebAuthn (Face ID / Touch ID / security keys) via @simplewebauthn; relying party from `PUBLIC_URL`.
   - `auth.ts` – cookie sessions (hashed tokens), `requireUser` / `requireAdmin`, CSRF via mandatory `x-photon: 1` header on non-GET requests.
-  - `routes/` – `auth`, `me`, `admin` (users), `avatars`.
+  - `routes/` – `auth`, `me`, `admin` (users), `avatars`, `mail` (everything under `/api/mail`).
+  - `mail/` – the mail engine (adapted from Post):
+    - `sync.ts` – per mailbox one working IMAP connection (a queue: one job at a time, folder locks) and one IDLE connection on the inbox for push. Caches folders, headers, previews (first 3 KB of the text part), bodies on first open, FTS index `message_search`. Events (`events`, `emit`) feed `/api/mail/events` (SSE) and push. Mails without IMAP (disposable addresses) hook in through `foreign`.
+    - `credentials.ts` – encrypted secret per mailbox: password, or Microsoft OAuth (device code with Thunderbird's public client id; refresh token stored, access token in memory).
+    - `providers.ts` – known providers, MX detection for own domains, Thunderbird autoconfig.
+    - `send.ts` – outbox with undo window and "send later" (worker every 3 s), uploads in `/data/uploads`, files sent mail into "Sent" unless the provider does (`accounts.saves_sent`, learnt on first send), follow-up reminders.
+    - `html.ts` – HTML sanitising for the sandboxed iframe, cid → part URLs, remote images through `/api/mail/image` (public IPs only, no SVG), tracking pixels removed.
+    - `disposable.ts` – mail.tm addresses (receive only).
+  - Every query is scoped to the signed-in user (accounts.user_id). Senders: `identities` per mailbox (the mailbox address itself + aliases, one default). Areas: each mailbox is `private` or `work`; lists take `?area=`.
   - Avatars live in their own table (`avatars`), `users.avatar_version` busts caches; `/api/avatars/:id?v=`.
 - `web/` – React 19 + Vite + Tailwind 4 + TanStack Query + react-router 7.
   - Design tokens are CSS variables in `src/index.css` (light default, `.dark` override). Use `bg-surface`, `text-muted`, `border-line`, `text-accent` etc. – no hard-coded colours. Accent violet + teal, same as Intersphere.

@@ -1,0 +1,977 @@
+import { Hono } from "hono";
+import { HTTPException } from "hono/http-exception";
+import { streamSSE } from "hono/streaming";
+import { z } from "zod";
+import crypto from "node:crypto";
+import { requireUser, type AppEnv } from "../auth.js";
+import { all, now, one, run, tx } from "../db.js";
+import { MailError, msPoll, msStart, readSecret, rememberToken, sealSecret, forget, type AccountRow, type Secret } from "../mail/credentials.js";
+import { detect, PROVIDERS } from "../mail/providers.js";
+import * as sync from "../mail/sync.js";
+import * as send from "../mail/send.js";
+import * as disposable from "../mail/disposable.js";
+import { fetchImage, prepareHtml } from "../mail/html.js";
+import { htmlToText } from "../mail/text.js";
+
+// ---------- helpers ----------
+const area = z.enum(["private", "work"]);
+const colorSchema = z.string().regex(/^#[0-9a-fA-F]{6}$/);
+
+function myAccount(userId: string, id: number) {
+  const a = one<AccountRow>("SELECT * FROM accounts WHERE id = ? AND user_id = ?", id, userId);
+  if (!a) throw new HTTPException(404, { message: "not_found" });
+  return a;
+}
+function myFolder(userId: string, id: number) {
+  const f = one<sync.FolderRow>("SELECT f.* FROM folders f JOIN accounts a ON a.id = f.account_id WHERE f.id = ? AND a.user_id = ?", id, userId);
+  if (!f) throw new HTTPException(404, { message: "not_found" });
+  return f;
+}
+function myMessage(userId: string, id: number) {
+  const m = one<MessageRow>(
+    `SELECT m.*, f.role, f.path FROM messages m JOIN folders f ON f.id = m.folder_id JOIN accounts a ON a.id = m.account_id
+     WHERE m.id = ? AND a.user_id = ?`,
+    id, userId,
+  );
+  if (!m) throw new HTTPException(404, { message: "not_found" });
+  return m;
+}
+/** Only ids that belong to the user. */
+function ownIds(userId: string, ids: number[]) {
+  if (!ids.length) return [];
+  return all<{ id: number }>(
+    `SELECT m.id FROM messages m JOIN accounts a ON a.id = m.account_id WHERE a.user_id = ? AND m.id IN (${ids.map(() => "?").join(",")})`,
+    userId, ...ids,
+  ).map((r) => r.id);
+}
+
+interface MessageRow {
+  id: number;
+  account_id: number;
+  folder_id: number;
+  uid: number;
+  msgid: string;
+  subject: string;
+  from_name: string;
+  from_addr: string;
+  to_json: string;
+  cc_json: string;
+  reply_to: string;
+  date: number;
+  seen: number;
+  flagged: number;
+  answered: number;
+  forwarded: number;
+  draft: number;
+  size: number;
+  preview: string;
+  has_attachments: number;
+  thread: string;
+  in_reply_to: string;
+  refs: string;
+  list_info: string;
+  category: string;
+  role: string;
+  path: string;
+}
+
+function publicAccount(a: AccountRow) {
+  let auth: Secret["kind"] = "password";
+  try {
+    auth = readSecret(a).kind;
+  } catch {
+    /* unreadable secret (changed PHOTON_SECRET) */
+  }
+  const st = sync.connectionState(a.id);
+  return {
+    id: a.id,
+    email: a.email,
+    name: a.name,
+    label: a.label,
+    color: a.color,
+    provider: a.provider,
+    area: a.area,
+    enabled: !!a.enabled,
+    notify: !!a.notify,
+    signature: a.signature,
+    imapHost: a.imap_host,
+    imapPort: a.imap_port,
+    imapTls: !!a.imap_tls,
+    smtpHost: a.smtp_host,
+    smtpPort: a.smtp_port,
+    smtpTls: !!a.smtp_tls,
+    username: a.username,
+    auth,
+    aliases: !!PROVIDERS[a.provider]?.aliases || a.provider === "imap",
+    identities: all<{ id: number; email: string; name: string; is_default: number }>(
+      "SELECT id, email, name, is_default FROM identities WHERE account_id = ? ORDER BY position, id", a.id,
+    ).map((i) => ({ id: i.id, email: i.email, name: i.name, isDefault: !!i.is_default })),
+    state: st.state,
+    error: st.error,
+    push: st.push,
+  };
+}
+
+function publicFolder(f: sync.FolderRow) {
+  return { id: f.id, accountId: f.account_id, path: f.path, name: f.name, role: f.role, delimiter: f.delimiter, unread: f.unread, total: f.total, complete: !!f.complete, selectable: !!f.selectable };
+}
+
+function publicMessage(m: MessageRow & { vip?: number; n?: number; unread_n?: number; flagged_any?: number; snoozed_until?: number | null }) {
+  return {
+    id: m.id,
+    accountId: m.account_id,
+    folderId: m.folder_id,
+    role: m.role,
+    subject: m.subject,
+    fromName: m.from_name,
+    from: m.from_addr,
+    to: JSON.parse(m.to_json || "[]") as { name: string; address: string }[],
+    cc: JSON.parse(m.cc_json || "[]") as { name: string; address: string }[],
+    replyTo: m.reply_to,
+    date: m.date,
+    seen: !!m.seen,
+    flagged: !!m.flagged,
+    answered: !!m.answered,
+    forwarded: !!m.forwarded,
+    draft: !!m.draft,
+    preview: m.preview,
+    attachments: !!m.has_attachments,
+    thread: m.thread,
+    msgid: m.msgid,
+    category: m.category,
+    list: !!m.list_info,
+    vip: !!m.vip,
+    count: m.n ?? 1,
+    unreadCount: m.unread_n ?? (m.seen ? 0 : 1),
+    flaggedAny: !!(m.flagged_any ?? m.flagged),
+    snoozedUntil: m.snoozed_until ?? null,
+  };
+}
+
+const notGone = "f.role NOT IN ('trash','junk')";
+const notSnoozed = (ts: number) =>
+  `NOT EXISTS (SELECT 1 FROM reminders r WHERE r.msgid = m.msgid AND r.account_id = m.account_id AND r.kind = 'snooze' AND r.done = 0 AND r.due_at > ${ts})`;
+
+/** SQL condition for a list ("box"). */
+function boxCondition(box: string): [string, (string | number)[]] {
+  const [kind, arg] = box.split(":");
+  const ts = now();
+  switch (kind) {
+    case "inbox":
+      return arg ? [`f.role = 'inbox' AND m.account_id = ? AND ${notSnoozed(ts)}`, [Number(arg)]] : [`f.role = 'inbox' AND ${notSnoozed(ts)}`, []];
+    case "folder":
+      return ["m.folder_id = ?", [Number(arg)]];
+    case "vip":
+      return [`c.vip = 1 AND ${notGone} AND f.role != 'sent'`, []];
+    case "flagged":
+      return [`m.flagged = 1 AND ${notGone}`, []];
+    case "unread":
+      return ["m.seen = 0 AND f.role = 'inbox'", []];
+    case "attachments":
+      return [`m.has_attachments = 1 AND ${notGone}`, []];
+    case "today":
+      return ["m.date > ? AND f.role = 'inbox'", [new Date().setHours(0, 0, 0, 0)]];
+    case "invoices":
+      return [`m.category = 'invoice' AND ${notGone}`, []];
+    case "sent":
+    case "drafts":
+    case "archive":
+    case "trash":
+    case "junk":
+      return [`f.role = '${kind}'`, []];
+    case "snoozed":
+      return ["EXISTS (SELECT 1 FROM reminders r WHERE r.msgid = m.msgid AND r.account_id = m.account_id AND r.kind = 'snooze' AND r.done = 0)", []];
+    default:
+      throw new HTTPException(400, { message: "unknown_box" });
+  }
+}
+
+function areaCondition(a: string | undefined): [string, string[]] {
+  return a === "private" || a === "work" ? [" AND a.area = ?", [a]] : ["", []];
+}
+
+// ---------- undo ----------
+type UndoEntry = { userId: string; until: number; moves?: sync.MoveRecord[]; flags?: { ids: number[]; field: sync.FlagField; on: boolean } };
+const undoStore = new Map<string, UndoEntry>();
+function remember(e: Omit<UndoEntry, "until">) {
+  const token = crypto.randomBytes(12).toString("base64url");
+  for (const [k, v] of undoStore) if (v.until < now()) undoStore.delete(k);
+  undoStore.set(token, { ...e, until: now() + 10 * 60000 });
+  return token;
+}
+
+// ---------- events for open apps ----------
+let watchers = 0;
+disposable.setViewers(() => watchers);
+
+const actionSchema = z.object({
+  ids: z.array(z.number().int()).min(1).max(2000),
+  action: z.enum(["seen", "unseen", "flag", "unflag", "archive", "delete", "purge", "spam", "notSpam", "inbox", "move", "mute", "unmute"]),
+  target: z.number().int().optional(),
+});
+
+const serverSchema = z.object({
+  imapHost: z.string().trim().min(1).max(255),
+  imapPort: z.number().int().min(1).max(65535),
+  imapTls: z.boolean(),
+  smtpHost: z.string().trim().min(1).max(255),
+  smtpPort: z.number().int().min(1).max(65535),
+  smtpTls: z.boolean(),
+  username: z.string().trim().min(1).max(255),
+});
+
+const outgoingSchema = z.object({
+  accountId: z.number().int(),
+  from: z.string().max(320).optional(),
+  to: z.array(z.object({ name: z.string().max(200).optional(), address: z.string().email() })).max(200),
+  cc: z.array(z.object({ name: z.string().max(200).optional(), address: z.string().email() })).max(200).optional(),
+  bcc: z.array(z.object({ name: z.string().max(200).optional(), address: z.string().email() })).max(200).optional(),
+  subject: z.string().max(998).optional(),
+  html: z.string().max(5_000_000).optional(),
+  text: z.string().max(5_000_000).optional(),
+  attachments: z
+    .array(z.union([z.object({ upload: z.string().max(64) }), z.object({ message: z.number().int(), part: z.string().max(40), name: z.string().max(255).optional(), type: z.string().max(120).optional() })]))
+    .max(50)
+    .optional(),
+  replyToId: z.number().int().optional(),
+  kind: z.enum(["reply", "forward", "new"]).optional(),
+  draftId: z.string().max(64).optional(),
+  followUpDays: z.number().int().min(1).max(60).optional(),
+});
+
+function nextPosition(userId: string) {
+  return (one<{ p: number | null }>("SELECT max(position) AS p FROM accounts WHERE user_id = ?", userId)?.p ?? -1) + 1;
+}
+
+function insertAccount(userId: string, o: {
+  email: string; name: string; label: string; color: string; provider: string; area: "private" | "work";
+  imapHost: string; imapPort: number; imapTls: boolean; smtpHost: string; smtpPort: number; smtpTls: boolean; username: string;
+  secret: Secret; savesSent: 0 | 1 | null;
+}) {
+  if (one("SELECT 1 FROM accounts WHERE user_id = ? AND lower(email) = lower(?)", userId, o.email)) throw new HTTPException(409, { message: "mailbox_exists" });
+  return tx(() => {
+    const r = run(
+      `INSERT INTO accounts (user_id, email, name, label, color, provider, area, imap_host, imap_port, imap_tls, smtp_host, smtp_port, smtp_tls, username, secret_enc, saves_sent, position, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      userId, o.email.toLowerCase(), o.name, o.label, o.color, o.provider, o.area, o.imapHost, o.imapPort, o.imapTls ? 1 : 0, o.smtpHost, o.smtpPort,
+      o.smtpTls ? 1 : 0, o.username, sealSecret(o.secret), o.savesSent, nextPosition(userId), now(),
+    );
+    const id = Number(r.lastInsertRowid);
+    run("INSERT INTO identities (account_id, email, name, is_default, position) VALUES (?, ?, ?, 1, 0)", id, o.email.toLowerCase(), o.name);
+    return id;
+  });
+}
+
+function mailError(e: unknown): never {
+  if (e instanceof MailError) throw new HTTPException(e.status, { message: e.code });
+  throw e;
+}
+
+export const mailRoutes = new Hono<AppEnv>()
+  .use(requireUser)
+  .onError((err, c) => {
+    if (err instanceof MailError) return c.json({ error: err.code, detail: err.message !== err.code ? err.message : undefined }, err.status);
+    throw err;
+  })
+
+  // ---- Mailboxes ------------------------------------------------------------
+  .post("/detect", async (c) => {
+    const { email } = z.object({ email: z.string().trim().max(320) }).parse(await c.req.json());
+    try {
+      return c.json(await detect(email));
+    } catch (e) {
+      if ((e as Error).message === "invalid_email") throw new HTTPException(400, { message: "invalid_email" });
+      throw e;
+    }
+  })
+
+  .get("/accounts", (c) => {
+    const rows = all<AccountRow>("SELECT * FROM accounts WHERE user_id = ? ORDER BY position, id", c.get("user").id);
+    return c.json(rows.map(publicAccount));
+  })
+
+  /** Add a mailbox with password (tests IMAP and SMTP first). */
+  .post("/accounts", async (c) => {
+    const user = c.get("user");
+    const b = serverSchema
+      .extend({
+        email: z.string().trim().email().max(320),
+        name: z.string().trim().max(120).default(""),
+        label: z.string().trim().max(60).default(""),
+        color: colorSchema.optional(),
+        provider: z.string().max(30).default("imap"),
+        area: area.default("private"),
+        password: z.string().min(1).max(500),
+        savesSent: z.union([z.literal(0), z.literal(1), z.null()]).default(null),
+      })
+      .parse(await c.req.json());
+    const imap = await sync.testImap({ host: b.imapHost, port: b.imapPort, tls: b.imapTls, user: b.username, pass: b.password });
+    if (!imap.ok) return c.json({ error: imap.error, stage: "imap", detail: imap.detail }, 400);
+    const smtp = await send.testSmtp({ host: b.smtpHost, port: b.smtpPort, tls: b.smtpTls, user: b.username, pass: b.password });
+    if (!smtp.ok) return c.json({ error: smtp.error, stage: "smtp", detail: smtp.detail }, 400);
+    const id = insertAccount(user.id, {
+      ...b,
+      color: b.color ?? PROVIDERS[b.provider]?.color ?? "#7048e8",
+      secret: { kind: "password", password: b.password },
+    });
+    sync.startAccount(id);
+    return c.json(publicAccount(myAccount(user.id, id)), 201);
+  })
+
+  /** Microsoft sign-in, step 1: a code to enter at microsoft.com/devicelogin. */
+  .post("/accounts/microsoft/start", async (c) => {
+    const { email } = z.object({ email: z.string().trim().email() }).parse(await c.req.json());
+    try {
+      return c.json(await msStart(c.get("user").id, email.toLowerCase()));
+    } catch (e) {
+      mailError(e);
+    }
+  })
+
+  /** Step 2: ask whether the code was confirmed. When it was, the mailbox is created (or its sign-in renewed). */
+  .post("/accounts/microsoft/poll", async (c) => {
+    const user = c.get("user");
+    const b = z
+      .object({
+        id: z.string().max(64),
+        email: z.string().trim().email(),
+        name: z.string().trim().max(120).default(""),
+        label: z.string().trim().max(60).default(""),
+        area: area.default("work"),
+        accountId: z.number().int().optional(),
+      })
+      .parse(await c.req.json());
+    let r;
+    try {
+      r = await msPoll(user.id, b.id);
+    } catch (e) {
+      mailError(e);
+    }
+    if (r.waiting) return c.json({ waiting: true });
+    if (b.accountId) {
+      // Renew the sign-in of an existing mailbox.
+      const a = myAccount(user.id, b.accountId);
+      run("UPDATE accounts SET secret_enc = ?, username = ? WHERE id = ?", sealSecret(r.secret), r.username, a.id);
+      forget(a.id);
+      rememberToken(a.id, r.token, r.until);
+      sync.startAccount(a.id);
+      return c.json({ waiting: false, account: publicAccount(myAccount(user.id, a.id)) });
+    }
+    const p = PROVIDERS.outlook;
+    const imap = await sync.testImap({ host: p.imap[0], port: p.imap[1], tls: !!p.imap[2], user: r.username, accessToken: r.token });
+    if (!imap.ok) return c.json({ error: imap.error, stage: "imap", detail: imap.detail }, 400);
+    const id = insertAccount(user.id, {
+      email: b.email, name: b.name, label: b.label, color: p.color, provider: "outlook", area: b.area,
+      imapHost: p.imap[0], imapPort: p.imap[1], imapTls: !!p.imap[2], smtpHost: p.smtp[0], smtpPort: p.smtp[1], smtpTls: !!p.smtp[2],
+      username: r.username, secret: r.secret, savesSent: 1,
+    });
+    rememberToken(id, r.token, r.until);
+    sync.startAccount(id);
+    return c.json({ waiting: false, account: publicAccount(myAccount(user.id, id)) });
+  })
+
+  .post("/accounts/disposable", async (c) => {
+    const b = z.object({ name: z.string().max(40).default(""), area: area.default("private") }).parse(await c.req.json());
+    try {
+      const r = await disposable.create(c.get("user").id, b.name, b.area);
+      return c.json(publicAccount(myAccount(c.get("user").id, r.id)), 201);
+    } catch (e) {
+      mailError(e);
+    }
+  })
+
+  .patch("/accounts/:id", async (c) => {
+    const user = c.get("user");
+    const a = myAccount(user.id, Number(c.req.param("id")));
+    const b = z
+      .object({
+        name: z.string().trim().max(120).optional(),
+        label: z.string().trim().max(60).optional(),
+        color: colorSchema.optional(),
+        area: area.optional(),
+        signature: z.string().max(20000).optional(),
+        enabled: z.boolean().optional(),
+        notify: z.boolean().optional(),
+        password: z.string().min(1).max(500).optional(),
+        server: serverSchema.optional(),
+      })
+      .parse(await c.req.json());
+    let restart = false;
+    if (b.password || b.server) {
+      const s = b.server ?? { imapHost: a.imap_host, imapPort: a.imap_port, imapTls: !!a.imap_tls, smtpHost: a.smtp_host, smtpPort: a.smtp_port, smtpTls: !!a.smtp_tls, username: a.username };
+      const old = readSecret(a);
+      const pass = b.password ?? (old.kind === "password" ? old.password : "");
+      if (old.kind === "password" || b.password) {
+        const imap = await sync.testImap({ host: s.imapHost, port: s.imapPort, tls: s.imapTls, user: s.username, pass });
+        if (!imap.ok) return c.json({ error: imap.error, stage: "imap", detail: imap.detail }, 400);
+        const smtp = await send.testSmtp({ host: s.smtpHost, port: s.smtpPort, tls: s.smtpTls, user: s.username, pass });
+        if (!smtp.ok) return c.json({ error: smtp.error, stage: "smtp", detail: smtp.detail }, 400);
+      }
+      run(
+        "UPDATE accounts SET imap_host = ?, imap_port = ?, imap_tls = ?, smtp_host = ?, smtp_port = ?, smtp_tls = ?, username = ?, secret_enc = ? WHERE id = ?",
+        s.imapHost, s.imapPort, s.imapTls ? 1 : 0, s.smtpHost, s.smtpPort, s.smtpTls ? 1 : 0, s.username,
+        b.password ? sealSecret({ kind: "password", password: b.password }) : a.secret_enc, a.id,
+      );
+      restart = true;
+    }
+    run(
+      `UPDATE accounts SET name = COALESCE(?, name), label = COALESCE(?, label), color = COALESCE(?, color), area = COALESCE(?, area),
+       signature = COALESCE(?, signature), enabled = COALESCE(?, enabled), notify = COALESCE(?, notify) WHERE id = ?`,
+      b.name ?? null, b.label ?? null, b.color ?? null, b.area ?? null, b.signature ?? null,
+      b.enabled === undefined ? null : b.enabled ? 1 : 0, b.notify === undefined ? null : b.notify ? 1 : 0, a.id,
+    );
+    if (b.name !== undefined) run("UPDATE identities SET name = ? WHERE account_id = ? AND lower(email) = lower(?)", b.name, a.id, a.email);
+    if (b.enabled === false) await sync.stopAccount(a.id);
+    else if (restart || (b.enabled === true && !a.enabled)) sync.startAccount(a.id);
+    return c.json(publicAccount(myAccount(user.id, a.id)));
+  })
+
+  .put("/accounts/order", async (c) => {
+    const { ids } = z.object({ ids: z.array(z.number().int()).max(200) }).parse(await c.req.json());
+    const user = c.get("user");
+    tx(() => ids.forEach((id, i) => run("UPDATE accounts SET position = ? WHERE id = ? AND user_id = ?", i, id, user.id)));
+    return c.json({ ok: true });
+  })
+
+  .delete("/accounts/:id", async (c) => {
+    const user = c.get("user");
+    const a = myAccount(user.id, Number(c.req.param("id")));
+    if (a.provider === "disposable") await sync.foreign.disposable?.dispose(a.id);
+    else await sync.stopAccount(a.id);
+    forget(a.id);
+    run("DELETE FROM accounts WHERE id = ?", a.id);
+    return c.json({ ok: true });
+  })
+
+  /** Sync again: one mailbox/folder or all of them. */
+  .post("/sync", async (c) => {
+    const user = c.get("user");
+    const b = z.object({ accountId: z.number().int().optional(), folderId: z.number().int().optional() }).parse(await c.req.json().catch(() => ({})));
+    if (b.folderId) {
+      const f = myFolder(user.id, b.folderId);
+      await Promise.resolve(sync.syncNow(f.account_id, f.id)).catch(() => undefined);
+    } else
+      for (const a of all<AccountRow>("SELECT * FROM accounts WHERE user_id = ? AND enabled = 1", user.id)) {
+        if (b.accountId && a.id !== b.accountId) continue;
+        if (sync.connectionState(a.id).state === "error" || sync.connectionState(a.id).state === "off") sync.startAccount(a.id);
+        else void Promise.resolve(sync.syncNow(a.id)).catch(() => undefined);
+      }
+    return c.json({ ok: true });
+  })
+
+  // ---- Identities (aliases) ---------------------------------------------------
+  .post("/accounts/:id/identities", async (c) => {
+    const user = c.get("user");
+    const a = myAccount(user.id, Number(c.req.param("id")));
+    const b = z.object({ email: z.string().trim().email().max(320), name: z.string().trim().max(120).default(""), isDefault: z.boolean().default(false) }).parse(await c.req.json());
+    if (one("SELECT 1 FROM identities WHERE account_id = ? AND lower(email) = lower(?)", a.id, b.email)) throw new HTTPException(409, { message: "alias_exists" });
+    tx(() => {
+      if (b.isDefault) run("UPDATE identities SET is_default = 0 WHERE account_id = ?", a.id);
+      const pos = (one<{ p: number | null }>("SELECT max(position) AS p FROM identities WHERE account_id = ?", a.id)?.p ?? 0) + 1;
+      run("INSERT INTO identities (account_id, email, name, is_default, position) VALUES (?, ?, ?, ?, ?)", a.id, b.email.toLowerCase(), b.name || a.name, b.isDefault ? 1 : 0, pos);
+    });
+    return c.json(publicAccount(myAccount(user.id, a.id)), 201);
+  })
+
+  .patch("/identities/:id", async (c) => {
+    const user = c.get("user");
+    const i = one<{ id: number; account_id: number }>(
+      "SELECT i.id, i.account_id FROM identities i JOIN accounts a ON a.id = i.account_id WHERE i.id = ? AND a.user_id = ?", Number(c.req.param("id")), user.id,
+    );
+    if (!i) throw new HTTPException(404, { message: "not_found" });
+    const b = z.object({ name: z.string().trim().max(120).optional(), isDefault: z.literal(true).optional() }).parse(await c.req.json());
+    tx(() => {
+      if (b.name !== undefined) run("UPDATE identities SET name = ? WHERE id = ?", b.name, i.id);
+      if (b.isDefault) {
+        run("UPDATE identities SET is_default = 0 WHERE account_id = ?", i.account_id);
+        run("UPDATE identities SET is_default = 1 WHERE id = ?", i.id);
+      }
+    });
+    return c.json(publicAccount(myAccount(user.id, i.account_id)));
+  })
+
+  .delete("/identities/:id", (c) => {
+    const user = c.get("user");
+    const i = one<{ id: number; account_id: number; email: string; is_default: number }>(
+      "SELECT i.* FROM identities i JOIN accounts a ON a.id = i.account_id WHERE i.id = ? AND a.user_id = ?", Number(c.req.param("id")), user.id,
+    );
+    if (!i) throw new HTTPException(404, { message: "not_found" });
+    const a = myAccount(user.id, i.account_id);
+    if (i.email.toLowerCase() === a.email.toLowerCase()) throw new HTTPException(400, { message: "alias_is_mailbox" });
+    tx(() => {
+      run("DELETE FROM identities WHERE id = ?", i.id);
+      if (i.is_default) run("UPDATE identities SET is_default = 1 WHERE account_id = ? AND lower(email) = lower(?)", a.id, a.email);
+    });
+    return c.json(publicAccount(a));
+  })
+
+  // ---- Overview: mailboxes, folders, counters ----------------------------------
+  .get("/overview", (c) => {
+    const user = c.get("user");
+    const [ac, ap] = areaCondition(c.req.query("area"));
+    const accounts = all<AccountRow>(`SELECT * FROM accounts a WHERE a.user_id = ?${ac} ORDER BY position, id`, user.id, ...ap);
+    const ids = accounts.map((a) => a.id);
+    const folders = ids.length
+      ? all<sync.FolderRow>(`SELECT * FROM folders WHERE account_id IN (${ids.map(() => "?").join(",")}) ORDER BY path`, ...ids).map(publicFolder)
+      : [];
+    const ts = now();
+    const count = (cond: string, p: (string | number)[] = []) =>
+      one<{ n: number }>(
+        `SELECT count(*) AS n FROM messages m JOIN folders f ON f.id = m.folder_id JOIN accounts a ON a.id = m.account_id
+         LEFT JOIN contacts c ON c.user_id = a.user_id AND c.address = m.from_addr WHERE a.user_id = ?${ac} AND ${cond}`,
+        user.id, ...ap, ...p,
+      )?.n ?? 0;
+    return c.json({
+      accounts: accounts.map(publicAccount),
+      folders,
+      counts: {
+        inbox: count(`f.role = 'inbox' AND m.seen = 0 AND ${notSnoozed(ts)}`),
+        vip: count(`c.vip = 1 AND m.seen = 0 AND f.role = 'inbox'`),
+        flagged: count(`m.flagged = 1 AND ${notGone}`),
+        drafts: count("f.role = 'drafts'"),
+        snoozed: count("EXISTS (SELECT 1 FROM reminders r WHERE r.msgid = m.msgid AND r.account_id = m.account_id AND r.kind = 'snooze' AND r.done = 0)"),
+        today: count("m.date > ? AND f.role = 'inbox' AND m.seen = 0", [new Date().setHours(0, 0, 0, 0)]),
+      },
+      outbox: send.outbox(user.id),
+    });
+  })
+
+  // ---- Lists -------------------------------------------------------------------
+  .get("/list", (c) => {
+    const user = c.get("user");
+    const box = c.req.query("box") || "inbox";
+    const before = Number(c.req.query("before")) || 9e15;
+    const q = (c.req.query("q") || "").trim();
+    const category = c.req.query("category") || "";
+    const onlyUnread = c.req.query("unread") === "1";
+    const threads = c.req.query("threads") !== "0" && !box.startsWith("drafts");
+    const limit = Math.min(Number(c.req.query("limit")) || 60, 200);
+    const [ac, ap] = areaCondition(c.req.query("area"));
+    let cond: string;
+    let params: (string | number)[];
+    if (q && box === "search") {
+      cond = notGone;
+      params = [];
+    } else [cond, params] = boxCondition(box);
+    if (box.startsWith("folder:")) myFolder(user.id, Number(box.split(":")[1]));
+    if (onlyUnread) cond += " AND m.seen = 0";
+    if (category === "important") cond += " AND m.category = ''";
+    else if (["invoice", "newsletter", "notification"].includes(category)) cond += ` AND m.category = '${category}'`;
+    let fts = "";
+    const ftsParams: string[] = [];
+    if (q) {
+      // Every word as a prefix, all words must match.
+      const terms = q
+        .split(/\s+/)
+        .map((w) => w.replace(/["*^():]/g, ""))
+        .filter(Boolean)
+        .map((w) => `"${w}"*`)
+        .join(" ");
+      if (terms) {
+        fts = " AND m.id IN (SELECT rowid FROM message_search WHERE message_search MATCH ?)";
+        ftsParams.push(terms);
+      }
+    }
+    const base = `SELECT m.*, f.role, f.path, COALESCE(c.vip, 0) AS vip,
+        (SELECT r.due_at FROM reminders r WHERE r.msgid = m.msgid AND r.account_id = m.account_id AND r.kind = 'snooze' AND r.done = 0) AS snoozed_until
+      FROM messages m JOIN folders f ON f.id = m.folder_id JOIN accounts a ON a.id = m.account_id
+      LEFT JOIN contacts c ON c.user_id = a.user_id AND c.address = m.from_addr
+      WHERE a.user_id = ?${ac} AND ${cond}${fts}`;
+    const p = [user.id, ...ap, ...params, ...ftsParams];
+    let rows: (MessageRow & { vip: number; n?: number; unread_n?: number; flagged_any?: number })[];
+    if (threads && !q) {
+      rows = all(
+        `WITH hits AS (${base}),
+         ranked AS (SELECT *, row_number() OVER (PARTITION BY thread ORDER BY date DESC) AS rn, count(*) OVER (PARTITION BY thread) AS n,
+           sum(1 - seen) OVER (PARTITION BY thread) AS unread_n, max(flagged) OVER (PARTITION BY thread) AS flagged_any FROM hits)
+         SELECT * FROM ranked WHERE rn = 1 AND date < ? ORDER BY date DESC LIMIT ?`,
+        ...p, before, limit,
+      );
+    } else {
+      rows = all(`${base} AND m.date < ? ORDER BY m.date DESC LIMIT ?`, ...p, before, limit);
+    }
+    const folder = box.startsWith("folder:") ? one<sync.FolderRow>("SELECT * FROM folders WHERE id = ?", Number(box.split(":")[1])) : undefined;
+    return c.json({ messages: rows.map(publicMessage), more: rows.length === limit, complete: folder ? !!folder.complete : true });
+  })
+
+  /** All mails of a conversation (own replies included), oldest first. */
+  .get("/threads/:id", (c) => {
+    const user = c.get("user");
+    const m = myMessage(user.id, Number(c.req.param("id")));
+    const inBin = ["trash", "junk"].includes(m.role);
+    const rows = all<MessageRow & { vip: number }>(
+      `SELECT m.*, f.role, f.path, COALESCE(c.vip, 0) AS vip FROM messages m JOIN folders f ON f.id = m.folder_id JOIN accounts a ON a.id = m.account_id
+       LEFT JOIN contacts c ON c.user_id = a.user_id AND c.address = m.from_addr
+       WHERE a.user_id = ? AND m.thread = ? ${inBin ? "" : `AND ${notGone}`} AND f.role NOT IN ('all','flagged','important') ORDER BY m.date`,
+      user.id, m.thread,
+    );
+    // The same mail can lie in two folders (e.g. sent to yourself): keep one.
+    const seen = new Set<string>();
+    const out = rows.filter((r) => {
+      const k = r.msgid || String(r.id);
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+    const muted = !!one("SELECT 1 FROM muted_threads WHERE user_id = ? AND thread = ?", user.id, m.thread);
+    return c.json({ thread: m.thread, muted, messages: (out.length ? out : [m as MessageRow & { vip: number }]).map(publicMessage) });
+  })
+
+  /** Load older mails of a folder from the server. */
+  .post("/folders/:id/older", async (c) => {
+    const f = myFolder(c.get("user").id, Number(c.req.param("id")));
+    await sync.loadOlder(f.id);
+    return c.json({ ok: true });
+  })
+
+  .post("/folders", async (c) => {
+    const user = c.get("user");
+    const b = z.object({ accountId: z.number().int(), name: z.string().trim().min(1).max(80), parentId: z.number().int().nullable().default(null) }).parse(await c.req.json());
+    myAccount(user.id, b.accountId);
+    const name = b.name.replace(/[/\\*%]/g, "");
+    if (!name) throw new HTTPException(400, { message: "invalid" });
+    await sync.createFolder(user.id, b.accountId, name, b.parentId);
+    return c.json({ ok: true }, 201);
+  })
+  .patch("/folders/:id", async (c) => {
+    const user = c.get("user");
+    const f = myFolder(user.id, Number(c.req.param("id")));
+    const { name } = z.object({ name: z.string().trim().min(1).max(80) }).parse(await c.req.json());
+    await sync.renameFolder(user.id, f.id, name.replace(/[/\\*%]/g, ""));
+    return c.json({ ok: true });
+  })
+  .delete("/folders/:id", async (c) => {
+    const user = c.get("user");
+    const f = myFolder(user.id, Number(c.req.param("id")));
+    await sync.deleteFolder(user.id, f.id);
+    return c.json({ ok: true });
+  })
+  .post("/folders/:id/empty", async (c) => {
+    const user = c.get("user");
+    const f = myFolder(user.id, Number(c.req.param("id")));
+    await sync.emptyFolder(user.id, f.id);
+    return c.json({ ok: true });
+  })
+
+  // ---- Reading -------------------------------------------------------------------
+  .get("/messages/:id", async (c) => {
+    const user = c.get("user");
+    const m = myMessage(user.id, Number(c.req.param("id")));
+    const b = await sync.body(m.id);
+    const atts = JSON.parse(b.attachments || "[]") as sync.Part[];
+    const contact = one<{ vip: number; blocked: number; images: number; name: string }>("SELECT vip, blocked, images, name FROM contacts WHERE user_id = ? AND address = ?", user.id, m.from_addr);
+    const prefs = JSON.parse(user.prefs || "{}") as { mailImages?: "always" | "ask" };
+    const images = c.req.query("images") === "1" || !!contact?.images || prefs.mailImages !== "ask";
+    const prepared = b.html ? prepareHtml(b.html, { id: m.id, inline: atts.filter((a) => a.inline && a.cid), images }) : null;
+    const headers = JSON.parse(b.headers || "{}") as Record<string, string>;
+    let unsubscribe: string | null = null;
+    try {
+      const li = m.list_info ? (JSON.parse(m.list_info) as { u?: string }) : null;
+      unsubscribe = li?.u ? "available" : null;
+    } catch {
+      /* none */
+    }
+    return c.json({
+      message: publicMessage({ ...m, vip: contact?.vip ?? 0 }),
+      text: b.text || (b.html ? htmlToText(b.html) : ""),
+      html: prepared?.html ?? null,
+      styles: prepared?.styles ?? "",
+      blockedImages: prepared?.blocked ?? 0,
+      trackers: prepared?.trackers ?? 0,
+      attachments: atts.filter((a) => !a.inline || !prepared || !b.html.includes(`cid:${a.cid}`)),
+      unsubscribe,
+      contact: { vip: !!contact?.vip, blocked: !!contact?.blocked, images: !!contact?.images },
+      mailer: headers["x-mailer"] || null,
+    });
+  })
+
+  .get("/messages/:id/parts/:part", async (c) => {
+    const user = c.get("user");
+    const m = myMessage(user.id, Number(c.req.param("id")));
+    const partId = c.req.param("part");
+    const b = await sync.body(m.id);
+    const meta = (JSON.parse(b.attachments || "[]") as sync.Part[]).find((a) => a.part === partId);
+    const data = await sync.part(m.id, partId);
+    const type = (meta?.type || "application/octet-stream").toLowerCase();
+    const inline = c.req.query("inline") === "1";
+    // Only harmless types are shown inline; HTML/SVG never (they could run scripts on our origin).
+    const safeInline = /^(image\/(png|jpe?g|gif|webp|heic|avif)|application\/pdf|text\/plain|audio\/|video\/)/.test(type);
+    const name = (meta?.name || "attachment").replace(/["\r\n]/g, "");
+    return c.body(new Uint8Array(data), 200, {
+      "content-type": safeInline ? type : "application/octet-stream",
+      "content-disposition": `${inline && safeInline ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(name)}`,
+      "cache-control": "private, max-age=86400",
+      "x-content-type-options": "nosniff",
+      "content-security-policy": "sandbox; default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'",
+    });
+  })
+
+  .get("/messages/:id/source", async (c) => {
+    const user = c.get("user");
+    const m = myMessage(user.id, Number(c.req.param("id")));
+    const src = await sync.source(m.id);
+    return c.body(new Uint8Array(src), 200, {
+      "content-type": "message/rfc822",
+      "content-disposition": `attachment; filename="${(m.subject || "mail").replace(/[^\w .-]+/g, "_").slice(0, 80)}.eml"`,
+      "x-content-type-options": "nosniff",
+    });
+  })
+
+  .get("/image", async (c) => {
+    const u = c.req.query("u") || "";
+    try {
+      const r = await fetchImage(u);
+      return c.body(new Uint8Array(r.data), 200, { "content-type": r.type, "cache-control": "private, max-age=604800", "x-content-type-options": "nosniff" });
+    } catch {
+      return c.body(null, 404);
+    }
+  })
+
+  // ---- Actions ---------------------------------------------------------------------
+  .post("/actions", async (c) => {
+    const user = c.get("user");
+    const b = actionSchema.parse(await c.req.json());
+    const ids = ownIds(user.id, b.ids);
+    if (!ids.length) throw new HTTPException(404, { message: "not_found" });
+    let undo: string | null = null;
+    try {
+      switch (b.action) {
+        case "seen":
+        case "unseen":
+          await sync.setFlag(user.id, ids, "seen", b.action === "seen");
+          undo = remember({ userId: user.id, flags: { ids, field: "seen", on: b.action !== "seen" } });
+          break;
+        case "flag":
+        case "unflag":
+          await sync.setFlag(user.id, ids, "flagged", b.action === "flag");
+          undo = remember({ userId: user.id, flags: { ids, field: "flagged", on: b.action !== "flag" } });
+          break;
+        case "archive":
+          undo = remember({ userId: user.id, moves: await sync.move(user.id, ids, "archive") });
+          break;
+        case "delete":
+          undo = remember({ userId: user.id, moves: await sync.remove(user.id, ids) });
+          break;
+        case "purge":
+          await sync.remove(user.id, ids, { permanent: true });
+          break;
+        case "spam":
+          undo = remember({ userId: user.id, moves: await sync.move(user.id, ids, "junk") });
+          break;
+        case "notSpam":
+        case "inbox":
+          undo = remember({ userId: user.id, moves: await sync.move(user.id, ids, "inbox") });
+          break;
+        case "move":
+          if (!b.target) throw new HTTPException(400, { message: "invalid" });
+          myFolder(user.id, b.target);
+          undo = remember({ userId: user.id, moves: await sync.move(user.id, ids, b.target) });
+          break;
+        case "mute":
+        case "unmute":
+          for (const t of new Set(all<{ thread: string }>(`SELECT thread FROM messages WHERE id IN (${ids.map(() => "?").join(",")})`, ...ids).map((r) => r.thread))) {
+            if (b.action === "mute") run("INSERT OR IGNORE INTO muted_threads (user_id, thread) VALUES (?, ?)", user.id, t);
+            else run("DELETE FROM muted_threads WHERE user_id = ? AND thread = ?", user.id, t);
+          }
+          break;
+      }
+    } catch (e) {
+      mailError(e);
+    }
+    return c.json({ ok: true, undo });
+  })
+
+  .post("/undo", async (c) => {
+    const user = c.get("user");
+    const { token } = z.object({ token: z.string().max(40) }).parse(await c.req.json());
+    const e = undoStore.get(token);
+    if (!e || e.userId !== user.id || e.until < now()) throw new HTTPException(410, { message: "undo_expired" });
+    undoStore.delete(token);
+    let n = 0;
+    if (e.flags) {
+      await sync.setFlag(user.id, ownIds(user.id, e.flags.ids), e.flags.field, e.flags.on);
+      n = e.flags.ids.length;
+    }
+    if (e.moves) n += await sync.moveBack(user.id, e.moves);
+    return c.json({ ok: true, count: n });
+  })
+
+  /** Search the server too (older mails that are not cached). */
+  .post("/search/server", async (c) => {
+    const user = c.get("user");
+    const b = z.object({ q: z.string().trim().min(2).max(200), folderId: z.number().int().optional() }).parse(await c.req.json());
+    const folders = b.folderId
+      ? [myFolder(user.id, b.folderId)]
+      : all<sync.FolderRow>("SELECT f.* FROM folders f JOIN accounts a ON a.id = f.account_id WHERE a.user_id = ? AND a.enabled = 1 AND f.role = 'inbox'", user.id);
+    const ids: number[] = [];
+    for (const f of folders) ids.push(...(await sync.serverSearch(f.account_id, f.id, b.q).catch(() => [] as number[])));
+    const rows = ids.length
+      ? all<MessageRow & { vip: number }>(
+          `SELECT m.*, f.role, f.path, 0 AS vip FROM messages m JOIN folders f ON f.id = m.folder_id WHERE m.id IN (${ids.map(() => "?").join(",")}) ORDER BY m.date DESC`,
+          ...ids,
+        )
+      : [];
+    return c.json({ messages: rows.map(publicMessage) });
+  })
+
+  // ---- Contacts ----------------------------------------------------------------------
+  .get("/contacts", (c) => {
+    const user = c.get("user");
+    const q = (c.req.query("q") || "").trim().toLowerCase();
+    if (!q) return c.json(all("SELECT address, name, vip, blocked, images FROM contacts WHERE user_id = ? AND (vip = 1 OR blocked = 1) ORDER BY name", user.id));
+    return c.json(
+      all(
+        `SELECT address, name, vip FROM contacts WHERE user_id = ? AND blocked = 0 AND (address LIKE ? OR lower(name) LIKE ? OR lower(name) LIKE ?)
+         ORDER BY vip DESC, from_me * 3 + to_me DESC, last_at DESC LIMIT 8`,
+        user.id, q + "%", q + "%", "% " + q + "%",
+      ),
+    );
+  })
+  .patch("/contacts", async (c) => {
+    const user = c.get("user");
+    const b = z
+      .object({ address: z.string().trim().toLowerCase().max(320), name: z.string().max(200).optional(), vip: z.boolean().optional(), blocked: z.boolean().optional(), images: z.boolean().optional() })
+      .parse(await c.req.json());
+    run("INSERT OR IGNORE INTO contacts (user_id, address, name) VALUES (?, ?, ?)", user.id, b.address, b.name || "");
+    for (const f of ["vip", "blocked", "images"] as const) if (b[f] !== undefined) run(`UPDATE contacts SET ${f} = ? WHERE user_id = ? AND address = ?`, b[f] ? 1 : 0, user.id, b.address);
+    if (b.blocked) {
+      const ids = all<{ id: number }>(
+        "SELECT m.id FROM messages m JOIN folders f ON f.id = m.folder_id JOIN accounts a ON a.id = m.account_id WHERE a.user_id = ? AND m.from_addr = ? AND f.role = 'inbox'",
+        user.id, b.address,
+      ).map((x) => x.id);
+      if (ids.length) void sync.move(user.id, ids, "junk").catch(() => undefined);
+    }
+    return c.json({ ok: true });
+  })
+
+  // ---- Writing -------------------------------------------------------------------------
+  .post("/upload", async (c) => {
+    const body = c.req.raw.body;
+    if (!body) throw new HTTPException(400, { message: "invalid" });
+    try {
+      return c.json(await send.upload(c.get("user").id, body, c.req.query("name") || "attachment", c.req.query("type") || "application/octet-stream"));
+    } catch (e) {
+      mailError(e);
+    }
+  })
+
+  .post("/send", async (c) => {
+    const user = c.get("user");
+    const b = z
+      .object({ mail: outgoingSchema, sendAt: z.number().int().optional(), undoSeconds: z.number().int().min(0).max(60).default(10) })
+      .parse(await c.req.json());
+    myAccount(user.id, b.mail.accountId);
+    const d: send.Outgoing = { ...b.mail };
+    if (b.mail.replyToId) {
+      const o = myMessage(user.id, b.mail.replyToId);
+      d.replyToMsgid = o.msgid;
+      d.refs = o.refs;
+    }
+    const at = b.sendAt && b.sendAt > now() ? b.sendAt : now() + b.undoSeconds * 1000;
+    try {
+      return c.json({ id: send.enqueue(user.id, d, at), sendAt: at });
+    } catch (e) {
+      mailError(e);
+    }
+  })
+  .post("/outbox/:id/undo", (c) => {
+    try {
+      return c.json({ mail: send.undo(c.get("user").id, Number(c.req.param("id"))) });
+    } catch (e) {
+      mailError(e);
+    }
+  })
+  .get("/outbox", (c) => c.json(send.outbox(c.get("user").id)))
+  .post("/outbox/:id/retry", (c) => {
+    send.retry(c.get("user").id, Number(c.req.param("id")));
+    return c.json({ ok: true });
+  })
+  .delete("/outbox/:id", (c) => {
+    send.discard(c.get("user").id, Number(c.req.param("id")));
+    return c.json({ ok: true });
+  })
+
+  /** Drafts are kept in Photon and also filed in the mailbox's Drafts folder (so other apps see them). */
+  .put("/drafts/:id", async (c) => {
+    const user = c.get("user");
+    const id = c.req.param("id");
+    if (!/^[a-zA-Z0-9_-]{8,64}$/.test(id)) throw new HTTPException(400, { message: "invalid" });
+    const b = z.object({ mail: outgoingSchema.partial({ to: true }), server: z.boolean().default(false) }).parse(await c.req.json());
+    const old = one<{ user_id: string; account_id: number | null; server_uid: number }>("SELECT user_id, account_id, server_uid FROM drafts WHERE id = ?", id);
+    if (old && old.user_id !== user.id) throw new HTTPException(404, { message: "not_found" });
+    myAccount(user.id, b.mail.accountId);
+    let uid = old?.server_uid ?? 0;
+    if (b.server) {
+      try {
+        const { raw } = await send.draftRaw(user.id, { ...b.mail, to: b.mail.to ?? [] } as send.Outgoing);
+        const newUid = await sync.append(b.mail.accountId, "drafts", raw, ["\\Draft", "\\Seen"]);
+        if (old?.server_uid && old.account_id) await sync.deleteByUid(old.account_id, "drafts", old.server_uid).catch(() => undefined);
+        uid = newUid ?? 0;
+      } catch {
+        /* the local copy is enough */
+      }
+    }
+    run(
+      `INSERT INTO drafts (id, user_id, account_id, data, updated_at, server_uid) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET account_id = excluded.account_id, data = excluded.data, updated_at = excluded.updated_at, server_uid = excluded.server_uid`,
+      id, user.id, b.mail.accountId, JSON.stringify(b.mail), now(), uid,
+    );
+    return c.json({ ok: true });
+  })
+  .get("/drafts/:id", (c) => {
+    const d = one<{ data: string; updated_at: number }>("SELECT data, updated_at FROM drafts WHERE id = ? AND user_id = ?", c.req.param("id"), c.get("user").id);
+    if (!d) throw new HTTPException(404, { message: "not_found" });
+    return c.json({ mail: JSON.parse(d.data), updatedAt: d.updated_at });
+  })
+  .delete("/drafts/:id", async (c) => {
+    const user = c.get("user");
+    const d = one<{ account_id: number | null; server_uid: number }>("SELECT account_id, server_uid FROM drafts WHERE id = ? AND user_id = ?", c.req.param("id"), user.id);
+    if (d) {
+      run("DELETE FROM drafts WHERE id = ?", c.req.param("id"));
+      if (d.server_uid && d.account_id) await sync.deleteByUid(d.account_id, "drafts", d.server_uid).catch(() => undefined);
+    }
+    return c.json({ ok: true });
+  })
+
+  // ---- Live updates for open apps (server-sent events) ----------------------------------
+  .get("/events", (c) => {
+    const user = c.get("user");
+    return streamSSE(c, async (stream) => {
+      watchers++;
+      const queue: sync.MailEvent[] = [];
+      let wake: (() => void) | null = null;
+      const on = (e: sync.MailEvent) => {
+        if (e.userId !== user.id) return;
+        queue.push(e);
+        wake?.();
+      };
+      sync.events.on("mail", on);
+      stream.onAbort(() => {
+        sync.events.off("mail", on);
+        wake?.();
+      });
+      try {
+        await stream.writeSSE({ event: "hello", data: "{}" });
+        while (!stream.aborted) {
+          if (!queue.length) {
+            await new Promise<void>((r) => {
+              wake = r;
+              setTimeout(r, 25000);
+            });
+            wake = null;
+          }
+          if (stream.aborted) break;
+          if (!queue.length) {
+            await stream.writeSSE({ event: "ping", data: "{}" });
+            continue;
+          }
+          const e = queue.shift()!;
+          const { userId: _u, ...rest } = e;
+          await stream.writeSSE({ event: e.type, data: JSON.stringify(rest) });
+        }
+      } finally {
+        watchers--;
+        sync.events.off("mail", on);
+      }
+    });
+  });

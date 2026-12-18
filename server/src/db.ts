@@ -72,6 +72,166 @@ const migrations: string[] = [
   );
   CREATE INDEX passkeys_user ON passkeys(user_id);
   `,
+  // 2: mailboxes (accounts), sender identities/aliases, folders, cached messages, full-text search, contacts,
+  //    snoozes/follow-ups, outbox, drafts, templates, push subscriptions
+  `
+  CREATE TABLE accounts (
+    id INTEGER PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    email TEXT NOT NULL,
+    name TEXT NOT NULL DEFAULT '',
+    label TEXT NOT NULL DEFAULT '',
+    color TEXT NOT NULL DEFAULT '#7048e8',
+    provider TEXT NOT NULL DEFAULT '',
+    area TEXT NOT NULL DEFAULT 'private' CHECK (area IN ('private', 'work')),
+    imap_host TEXT NOT NULL DEFAULT '',
+    imap_port INTEGER NOT NULL DEFAULT 993,
+    imap_tls INTEGER NOT NULL DEFAULT 1,
+    smtp_host TEXT NOT NULL DEFAULT '',
+    smtp_port INTEGER NOT NULL DEFAULT 587,
+    smtp_tls INTEGER NOT NULL DEFAULT 0,
+    username TEXT NOT NULL DEFAULT '',
+    secret_enc TEXT NOT NULL DEFAULT '',
+    signature TEXT NOT NULL DEFAULT '',
+    enabled INTEGER NOT NULL DEFAULT 1,
+    notify INTEGER NOT NULL DEFAULT 1,
+    saves_sent INTEGER,
+    position INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX accounts_user ON accounts(user_id, position);
+  CREATE TABLE identities (
+    id INTEGER PRIMARY KEY,
+    account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    email TEXT NOT NULL,
+    name TEXT NOT NULL DEFAULT '',
+    is_default INTEGER NOT NULL DEFAULT 0,
+    position INTEGER NOT NULL DEFAULT 0,
+    UNIQUE (account_id, email)
+  );
+  CREATE TABLE folders (
+    id INTEGER PRIMARY KEY,
+    account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    path TEXT NOT NULL,
+    name TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT '',
+    delimiter TEXT NOT NULL DEFAULT '/',
+    uidvalidity TEXT NOT NULL DEFAULT '',
+    uidnext INTEGER NOT NULL DEFAULT 0,
+    total INTEGER NOT NULL DEFAULT 0,
+    unread INTEGER NOT NULL DEFAULT 0,
+    complete INTEGER NOT NULL DEFAULT 0,
+    synced_at INTEGER NOT NULL DEFAULT 0,
+    selectable INTEGER NOT NULL DEFAULT 1,
+    UNIQUE (account_id, path)
+  );
+  CREATE TABLE messages (
+    id INTEGER PRIMARY KEY,
+    account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    folder_id INTEGER NOT NULL REFERENCES folders(id) ON DELETE CASCADE,
+    uid INTEGER NOT NULL,
+    msgid TEXT NOT NULL DEFAULT '',
+    subject TEXT NOT NULL DEFAULT '',
+    from_name TEXT NOT NULL DEFAULT '',
+    from_addr TEXT NOT NULL DEFAULT '',
+    to_json TEXT NOT NULL DEFAULT '[]',
+    cc_json TEXT NOT NULL DEFAULT '[]',
+    reply_to TEXT NOT NULL DEFAULT '',
+    date INTEGER NOT NULL DEFAULT 0,
+    seen INTEGER NOT NULL DEFAULT 0,
+    flagged INTEGER NOT NULL DEFAULT 0,
+    answered INTEGER NOT NULL DEFAULT 0,
+    forwarded INTEGER NOT NULL DEFAULT 0,
+    draft INTEGER NOT NULL DEFAULT 0,
+    size INTEGER NOT NULL DEFAULT 0,
+    preview TEXT NOT NULL DEFAULT '',
+    has_attachments INTEGER NOT NULL DEFAULT 0,
+    thread TEXT NOT NULL DEFAULT '',
+    in_reply_to TEXT NOT NULL DEFAULT '',
+    refs TEXT NOT NULL DEFAULT '',
+    list_info TEXT NOT NULL DEFAULT '',
+    category TEXT NOT NULL DEFAULT '',
+    structure TEXT NOT NULL DEFAULT '',
+    UNIQUE (folder_id, uid)
+  );
+  CREATE INDEX messages_date ON messages(folder_id, date DESC);
+  CREATE INDEX messages_account_date ON messages(account_id, date DESC);
+  CREATE INDEX messages_thread ON messages(thread);
+  CREATE INDEX messages_msgid ON messages(msgid);
+  CREATE INDEX messages_from ON messages(from_addr);
+  CREATE TABLE bodies (
+    message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+    text TEXT NOT NULL DEFAULT '',
+    html TEXT NOT NULL DEFAULT '',
+    attachments TEXT NOT NULL DEFAULT '[]',
+    headers TEXT NOT NULL DEFAULT '{}',
+    fetched_at INTEGER NOT NULL
+  );
+  CREATE VIRTUAL TABLE message_search USING fts5(subject, people, body, tokenize = "unicode61 remove_diacritics 2");
+  CREATE TRIGGER messages_gone AFTER DELETE ON messages BEGIN DELETE FROM message_search WHERE rowid = old.id; END;
+  CREATE TABLE contacts (
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    address TEXT NOT NULL,
+    name TEXT NOT NULL DEFAULT '',
+    to_me INTEGER NOT NULL DEFAULT 0,
+    from_me INTEGER NOT NULL DEFAULT 0,
+    last_at INTEGER NOT NULL DEFAULT 0,
+    vip INTEGER NOT NULL DEFAULT 0,
+    blocked INTEGER NOT NULL DEFAULT 0,
+    images INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (user_id, address)
+  );
+  CREATE TABLE muted_threads (
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    thread TEXT NOT NULL,
+    PRIMARY KEY (user_id, thread)
+  );
+  CREATE TABLE reminders (
+    account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    msgid TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('snooze', 'followup')),
+    due_at INTEGER NOT NULL,
+    thread TEXT NOT NULL DEFAULT '',
+    subject TEXT NOT NULL DEFAULT '',
+    done INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (account_id, msgid, kind)
+  );
+  CREATE TABLE outbox (
+    id INTEGER PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    data TEXT NOT NULL,
+    send_at INTEGER NOT NULL,
+    state TEXT NOT NULL DEFAULT 'waiting',
+    error TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL,
+    sent_at INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE INDEX outbox_due ON outbox(state, send_at);
+  CREATE TABLE drafts (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    account_id INTEGER,
+    data TEXT NOT NULL,
+    updated_at INTEGER NOT NULL,
+    server_uid INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE TABLE templates (
+    id INTEGER PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    subject TEXT NOT NULL DEFAULT '',
+    body TEXT NOT NULL DEFAULT '',
+    position INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE TABLE push_subscriptions (
+    endpoint TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    data TEXT NOT NULL,
+    device TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL
+  );
+  `,
 ];
 
 function migrate() {
@@ -96,3 +256,26 @@ migrate();
 export function now() {
   return Date.now();
 }
+
+/** Runs fn inside one transaction (nested calls just run). */
+let depth = 0;
+export function tx<T>(fn: () => T): T {
+  if (depth > 0) return fn();
+  depth++;
+  db.exec("BEGIN");
+  try {
+    const r = fn();
+    db.exec("COMMIT");
+    return r;
+  } catch (err) {
+    db.exec("ROLLBACK");
+    throw err;
+  } finally {
+    depth--;
+  }
+}
+
+type Param = string | number | bigint | null | Uint8Array;
+export const all = <T = Record<string, unknown>>(sql: string, ...p: Param[]) => db.prepare(sql).all(...p) as T[];
+export const one = <T = Record<string, unknown>>(sql: string, ...p: Param[]) => db.prepare(sql).get(...p) as T | undefined;
+export const run = (sql: string, ...p: Param[]) => db.prepare(sql).run(...p);
