@@ -1,10 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
-  <!-- Full-bleed variant for maskable icons: the motif sits inside the 80 % safe zone. -->
-  <rect width="512" height="512" fill="#120B2E"/>
-  <polygon points="137.4,188.9 249.8,276.3 137.4,346.5" fill="#7C3AED" stroke="#7C3AED" stroke-width="1.5" stroke-linejoin="round"/>
-  <polygon points="362.1,188.9 362.1,346.5 249.8,276.3" fill="#6D28D9" stroke="#6D28D9" stroke-width="1.5" stroke-linejoin="round"/>
-  <polygon points="137.4,346.5 362.1,346.5 249.8,252.9" fill="#5B21B6" stroke="#5B21B6" stroke-width="1.5" stroke-linejoin="round"/>
-  <polygon points="137.4,188.9 362.1,188.9 249.8,276.3" fill="#C4B5FD" stroke="#C4B5FD" stroke-width="1.5" stroke-linejoin="round"/>
-  <polygon points="369.9,115.6 382.0,161.2 427.6,173.3 382.0,185.5 369.9,231.0 357.7,185.5 312.2,173.3 357.7,161.2" fill="#120B2E" stroke="#120B2E" stroke-width="14.0" stroke-linejoin="round"/>
-  <polygon points="369.9,120.3 379.3,163.9 422.9,173.3 379.3,182.7 369.9,226.4 360.5,182.7 316.8,173.3 360.5,163.9" fill="#5EEAD4"/>
+  <!-- Full-bleed variant for maskable icons: the glider sits inside the 80 % safe zone. -->
+  <defs><linearGradient id="l" x1="1" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#BAE6FD"/><stop offset="1" stop-color="#0EA5E9"/></linearGradient><linearGradient id="r" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#60A5FA"/><stop offset="1" stop-color="#1D4ED8"/></linearGradient></defs>
+  <rect width="512" height="512" fill="#FFFFFF"/>
+  <g transform="translate(56.3 56.3) scale(0.78)">
+    <path d="M256 86 L408 396 L256 344 Z" fill="url(#r)"/>
+    <path d="M256 86 L104 396 L256 344 Z" fill="url(#l)"/>
+    <path d="M256 86 L256 344" stroke="#fff" stroke-width="8" stroke-linecap="round" opacity=".8"/>
+  </g>
 </svg>

@@ -21,8 +21,8 @@ img{max-width:100%;height:auto;}
 img[data-gone]{display:none;}
 table{max-width:100%;}
 pre{white-space:pre-wrap;}
-blockquote{margin:0 0 0 .6em;padding-left:.8em;border-left:3px solid #c9c2f2;color:#555;}
-a{color:#5b3fd6;}
+blockquote{margin:0 0 0 .6em;padding-left:.8em;border-left:3px solid #bfdbfe;color:#555;}
+a{color:#1d4ed8;}
 ${darken ? "html{filter:invert(1) hue-rotate(180deg);background:#fff;} img,video,picture,[background],[style*='background-image']{filter:invert(1) hue-rotate(180deg);}" : ""}
 </style>
 <style>${styles.replace(/<\/style/gi, "")}</style></head><body>${html}</body></html>`;
