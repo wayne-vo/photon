@@ -304,7 +304,7 @@ function ListPane({ box, activeId, onOpen, onMenu }: { box: string; activeId: nu
         )}
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-28 md:px-2 md:pb-4">
+      <div className="min-h-0 flex-1 overflow-y-auto border-t border-line bg-surface pb-28 md:pb-4">
         {box === "outbox" ? (
           <Outbox />
         ) : list.isLoading ? (
@@ -319,7 +319,7 @@ function ListPane({ box, activeId, onOpen, onMenu }: { box: string; activeId: nu
             <p className="text-[14.5px]">{searching ? t("mail.noHits") : t("mail.empty")}</p>
           </div>
         ) : (
-          <div className="space-y-0.5">
+          <div>
             {messages.map((m) => (
               <MessageRow
                 key={m.id}
