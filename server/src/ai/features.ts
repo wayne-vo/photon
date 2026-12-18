@@ -4,6 +4,8 @@ import { all, one } from "../db.js";
 import { FALLBACK_TZ, expand } from "../dav/ical.js";
 import { AiError, cached, complete, store, stream, structured, type Block, type Msg, type Tool } from "./claude.js";
 import { line, mailText, persona, row, rows, styleHint, threadText } from "./context.js";
+import * as archive from "../mail/archive.js";
+import * as paperless from "../paperless.js";
 
 // ---- summary + reply ideas -------------------------------------------------------------------------
 
@@ -209,7 +211,7 @@ ${styleHint(userId)}${subjectRule}${sig}`,
 // ---- assistant ----------------------------------------------------------------------------------------
 
 export interface AssistantEvent {
-  type: "text" | "status" | "mails" | "proposal" | "draft" | "done" | "error";
+  type: "text" | "status" | "mails" | "proposal" | "paperless" | "draft" | "done" | "error";
   [k: string]: unknown;
 }
 
@@ -363,6 +365,47 @@ const TOOLS: Tool[] = [
     },
   },
   {
+    name: "find_pdfs",
+    description:
+      "Mails with PDF attachments from the last N days that were not sent to Paperless yet (the user's document archive), plus the user's existing Paperless tags, correspondents and document types. Use it when the user wants documents filed in Paperless.",
+    input_schema: {
+      type: "object",
+      properties: {
+        days: { type: "integer", description: "How many days back, as the user said (\"last 5 days\" → 5). Default 30, max 730." },
+        query: { type: "string", description: "Optional words to narrow down (full-text)" },
+        from: { type: "string", description: "Optional part of the sender" },
+      },
+    },
+  },
+  {
+    name: "propose_paperless",
+    description:
+      "Propose documents to file in Paperless: one item per PDF (mail id + attachment part, or part \"pdf\" for the mail itself rendered as PDF). Title, correspondent, document type and tags only from the user's existing lists (by name). Nothing is sent until the user confirms in the app.",
+    input_schema: {
+      type: "object",
+      properties: {
+        title: { type: "string", description: "Short description, e.g. '7 invoices and 2 payslips'" },
+        items: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              mailId: { type: "integer" },
+              part: { type: "string" },
+              title: { type: "string", description: "Document title, short and specific, no file extension" },
+              correspondent: { type: "string" },
+              documentType: { type: "string" },
+              tags: { type: "array", items: { type: "string" } },
+              created: { type: "string", description: "Document date YYYY-MM-DD if known" },
+            },
+            required: ["mailId", "part", "title"],
+          },
+        },
+      },
+      required: ["title", "items"],
+    },
+  },
+  {
     name: "draft_mail",
     description: "Prepare a mail for the user to review and send. It opens in the editor only when the user taps it. Body as plain text.",
     input_schema: {
@@ -399,6 +442,7 @@ You are ${p.name}'s mail assistant inside Photon. You can search and read their 
 - Changes (archive, delete, mark, move…) only through propose_actions – the user confirms them. Say "I've prepared…" never "I've deleted…".
 - Mails to send only through draft_mail. ${styleHint(userId).split("\n")[0]}
 - When you mention specific mails, also call show_mails so the user can open them.
+- Filing documents in Paperless ("check the mails of the last N days for PDFs and file them"): call find_pdfs with exactly the number of days the user names (30 if none), then judge each PDF. Worth archiving: invoices, receipts, contracts, payslips, tax and insurance papers, bank statements, official letters, warranties, tickets/bookings worth keeping. Not worth it: ads, newsletters, flyers, generic terms and conditions (AGB), privacy notices, logos, empty forms – unless the user asks. Read a mail (read_mail) when its subject doesn't tell. Then call propose_paperless once with all chosen PDFs (title, and correspondent/type/tags only from the existing lists). Mention briefly what you left out and why. Never say a document was filed – the user confirms.
 - Be brief and concrete. Plain text, short paragraphs; simple "- " lists are fine, no headings, no tables.
 ${ctx ? `\nThe user currently has this mail open:\n${ctx.text}` : ""}${context.box ? `\nThe user is looking at the list "${context.box}".` : ""}`;
   const msgs: Msg[] = history.slice(-20).map((m) => ({ role: m.role, content: typeof m.content === "string" ? m.content.slice(0, 8000) : m.content }));
@@ -458,6 +502,68 @@ ${ctx ? `\nThe user currently has this mail open:\n${ctx.text}` : ""}${context.b
               emit({ type: "proposal", id: u.id, title: String(a.title ?? ""), actions: clean, mails });
               out = "Shown to the user with a confirm button. Not applied yet.";
             } else out = "No valid mails or folders in that proposal.";
+            break;
+          }
+          case "find_pdfs": {
+            emit({ type: "status", status: "pdfs", detail: `${Number(a.days) || 30}` });
+            if (!paperless.settings(userId).configured) {
+              out = "Paperless is not connected. Tell the user to connect it in Settings → Files & Paperless first.";
+              break;
+            }
+            const found = archive.candidates(userId, { days: Number(a.days) || 30, query: a.query ? String(a.query) : undefined, from: a.from ? String(a.from) : undefined });
+            const lists = await paperless.lists(userId);
+            const names = (l: { name: string }[]) => JSON.stringify(l.slice(0, 300).map((x) => x.name));
+            const kb = (n: number) => (n > 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+            out = `Paperless lists – tags: ${names(lists.tags)}; correspondents: ${names(lists.correspondents)}; document types: ${names(lists.documentTypes)}
+
+${found.mails.length} mails from the last ${found.days} days with PDFs not in Paperless yet${found.alreadySent ? ` (${found.alreadySent} PDFs left out: already sent before)` : ""}:
+${found.mails
+  .map((m) => `<mail id="${m.id}">${new Date(m.date).toISOString().slice(0, 10)} | ${m.fromName ? `${m.fromName} <${m.from}>` : m.from} | ${m.subject}\n${m.preview.replace(/\s+/g, " ").slice(0, 160)}\n${m.pdfs.map((p) => `  part ${p.part}: ${p.name} (${kb(p.size)})`).join("\n")}</mail>`)
+  .join("\n") || "None."}`;
+            break;
+          }
+          case "propose_paperless": {
+            const s = paperless.settings(userId);
+            if (!s.configured) {
+              out = "Paperless is not connected.";
+              break;
+            }
+            const lists = await paperless.lists(userId);
+            const find = (l: { id: number; name: string }[], n: unknown) => l.find((x) => x.name.toLowerCase() === String(n ?? "").trim().toLowerCase()) ?? null;
+            const raw = (Array.isArray(a.items) ? a.items : []).slice(0, 120) as Record<string, unknown>[];
+            const done = archive.sentKeys(userId, raw.map((x) => Number(x.mailId)));
+            const items = [];
+            for (const x of raw) {
+              const m = row(userId, Number(x.mailId));
+              if (!m) continue;
+              const part = String(x.part ?? "");
+              if (done.has(`${m.id}:${part}`)) continue;
+              const st = one<{ structure: string }>("SELECT structure FROM messages WHERE id = ?", m.id);
+              const att = part === archive.MAIL_PDF ? null : archive.pdfParts(st?.structure ?? "").find((p) => p.part === part);
+              if (part !== archive.MAIL_PDF && !att) continue;
+              const corr = find(lists.correspondents, x.correspondent) ?? lists.correspondents.find((c) => c.id === s.config.correspondent) ?? null;
+              const type = find(lists.documentTypes, x.documentType) ?? lists.documentTypes.find((c) => c.id === s.config.documentType) ?? null;
+              const tagIds = [...new Set([...s.config.tags, ...(Array.isArray(x.tags) ? x.tags : []).map((t) => find(lists.tags, t)?.id).filter((t): t is number => !!t)])];
+              const created = /^\d{4}-\d{2}-\d{2}$/.test(String(x.created ?? "")) ? String(x.created) : s.config.mailDate ? archive.mailDate(userId, m.id) ?? null : null;
+              items.push({
+                mailId: m.id,
+                part,
+                file: att ? att.name : `${archive.fileName(m.subject)}.pdf`,
+                subject: m.subject,
+                fromName: m.from_name,
+                from: m.from_addr,
+                date: m.date,
+                title: String(x.title ?? "").slice(0, 128),
+                correspondent: corr ? { id: corr.id, name: corr.name } : null,
+                documentType: type ? { id: type.id, name: type.name } : null,
+                tags: tagIds.map((id) => ({ id, name: lists.tags.find((t) => t.id === id)?.name ?? String(id) })),
+                created,
+              });
+            }
+            if (items.length) {
+              emit({ type: "paperless", id: u.id, title: String(a.title ?? ""), items });
+              out = `Shown ${items.length} documents to the user with a confirm button. Not sent yet.`;
+            } else out = "No valid PDFs in that proposal (wrong ids/parts, or already sent).";
             break;
           }
           case "draft_mail": {

@@ -18,6 +18,7 @@ import { setPersonExtras } from "./mail/Reader";
 import { UserPlus } from "lucide-react";
 import type { ContactSummary } from "@/lib/dav";
 import { usePaperlessRequest } from "@/lib/paperless";
+import { useViewer } from "@/lib/viewer";
 import { cn } from "./ui";
 import { ErrorBoundary } from "./ErrorBoundary";
 
@@ -31,6 +32,7 @@ const mainNav: { to: string; key: MessageKey; icon: typeof Inbox; end?: boolean;
   { to: "/claude", key: "nav.claude", icon: Sparkles },
 ];
 
+const AttachmentViewer = lazy(() => import("@/components/mail/AttachmentViewer").then((m) => ({ default: m.AttachmentViewer })));
 const PaperlessHost = lazy(() => import("@/components/Paperless").then((m) => ({ default: m.PaperlessHost })));
 const EventDialog = lazy(() => import("@/pages/calendar/EventDialog").then((m) => ({ default: m.EventDialog })));
 const TaskDialog = lazy(() => import("@/pages/tasks/TaskDialog").then((m) => ({ default: m.TaskDialog })));
@@ -42,6 +44,17 @@ function PaperlessGate() {
   return (
     <Suspense fallback={null}>
       <PaperlessHost />
+    </Suspense>
+  );
+}
+
+/** Photon's own file viewer (attachments, mail as PDF): loads only when opened. */
+function ViewerGate() {
+  const f = useViewer();
+  if (!f) return null;
+  return (
+    <Suspense fallback={null}>
+      <AttachmentViewer key={f.url} f={f} />
     </Suspense>
   );
 }
@@ -385,6 +398,7 @@ export function Shell() {
       <Toaster />
       <MenuHost />
       <DialogHost />
+      <ViewerGate />
       <PaperlessGate />
       <SenderCardHost />
       <PromptHost />

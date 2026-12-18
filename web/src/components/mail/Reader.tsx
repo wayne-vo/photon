@@ -3,7 +3,7 @@ import { openExternal } from "@/lib/links";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   Archive, BellOff, Bell, ChevronLeft, ChevronDown, ChevronUp, Code2, CornerUpLeft, CornerUpRight, Download, Eye, FileText, FolderInput, Image as ImageIcon,
-  Mail, MailOpen, MoreHorizontal, Printer, Clock, AlarmClockOff, Reply, ReplyAll, ShieldAlert, ShieldOff, Star, Trash2, Undo2, UserX, MailX, Copy, PenSquare, ExternalLink, CalendarPlus, ListTodo, Info, FileDown, Cloud, FileStack,
+  Mail, MailOpen, MoreHorizontal, Printer, Clock, AlarmClockOff, Reply, ReplyAll, ShieldAlert, ShieldOff, Star, Trash2, Undo2, UserX, MailX, Copy, PenSquare, CalendarPlus, ListTodo, Info, FileDown, Cloud, FileStack,
   Sparkles, MessageCircle, Square,
 } from "lucide-react";
 import { useLocation, useNavigate } from "react-router";
@@ -23,6 +23,8 @@ import { InviteCard } from "./InviteCard";
 import { showSenderCard } from "./SenderCard";
 import { CloudPicker } from "@/components/CloudPicker";
 import { openPaperless } from "@/lib/paperless";
+import { download, needsShareSheet } from "@/lib/download";
+import { viewAttachment, viewMailPdf } from "@/lib/viewer";
 import { toast } from "@/components/Toast";
 import { Button, Spinner, cn } from "@/components/ui";
 import { MailFrame, TextBody } from "./MailFrame";
@@ -79,51 +81,54 @@ export function paperlessFor(b: MessageBody, parts: string[], pdf: boolean) {
 
 function Attachments({ body }: { body: MessageBody }) {
   const { t, locale } = useT();
-  const [cloudPart, setCloudPart] = useState<MessageBody["attachments"][number] | null>(null);
+  const menu = useMenu();
+  const [cloudParts, setCloudParts] = useState<string[] | null>(null);
+  const files = body.attachments.filter((a) => !a.inline);
   if (!body.attachments.length) return null;
-  const base = `/api/mail/messages/${body.message.id}/parts/`;
+  const id = body.message.id;
+  const url = (a: MessageBody["attachments"][number]) => `/api/mail/messages/${id}/parts/${encodeURIComponent(a.part)}`;
+  // In an installed iPhone/iPad app a file link opens iOS' preview without a way back: use Photon's viewer there.
+  const save = (a: MessageBody["attachments"][number]) => (needsShareSheet() ? viewAttachment(id, a) : download({ url: url(a), name: a.name }));
+  const items = (a: MessageBody["attachments"][number]): MenuItem[] => [
+    { label: t("menu.openAttachment"), icon: <Eye />, onClick: () => viewAttachment(id, a) },
+    { label: needsShareSheet() ? t("viewer.share") : t("menu.saveAttachment"), icon: <Download />, onClick: () => save(a) },
+    { label: t("cloud.storeOne"), icon: <Cloud />, separator: true, onClick: () => setCloudParts([a.part]) },
+    { label: t("paperless.sendOne"), icon: <FileStack />, onClick: () => paperlessFor(body, [a.part], false) },
+    { label: t("common.copy"), icon: <Copy />, separator: true, onClick: () => void copyText(a.name, () => toast({ text: t("common.copied") })) },
+  ];
   return (
-    <div className="mt-4 flex flex-wrap gap-2">
-      {body.attachments.map((a) => {
-        const viewable = /^(image\/(png|jpe?g|gif|webp|heic|avif)|application\/pdf|text\/plain)/.test(a.type);
-        return (
-          <div
-            key={a.part}
-            className="flex max-w-full items-center gap-2.5 rounded-2xl border border-line bg-surface-2 py-2 pr-2 pl-3"
-            {...contextMenu(() => [
-              ...(viewable ? [{ label: t("menu.openAttachment"), icon: <ExternalLink />, onClick: () => window.open(`${base}${encodeURIComponent(a.part)}?inline=1`, "_blank", "noopener") }] : []),
-              {
-                label: t("menu.saveAttachment"),
-                icon: <Download />,
-                onClick: () => {
-                  const l = document.createElement("a");
-                  l.href = `${base}${encodeURIComponent(a.part)}`;
-                  l.download = a.name;
-                  l.click();
-                },
-              },
-              { label: t("cloud.storeOne"), icon: <Cloud />, onClick: () => setCloudPart(a) },
-              { label: t("paperless.sendOne"), icon: <FileStack />, onClick: () => paperlessFor(body, [a.part], false) },
-              { label: t("common.copy"), icon: <Copy />, separator: true, onClick: () => void copyText(a.name, () => toast({ text: t("common.copied") })) },
-            ])}
-          >
-            {a.type.startsWith("image/") ? <ImageIcon className="size-4 text-accent" /> : <FileText className="size-4 text-accent" />}
-            <div className="min-w-0">
-              <div className="max-w-[220px] truncate text-[13.5px] font-semibold">{a.name}</div>
-              <div className="text-[12px] text-subtle">{formatBytes(a.size, locale)}</div>
-            </div>
-            {viewable && (
-              <a href={`${base}${encodeURIComponent(a.part)}?inline=1`} target="_blank" rel="noopener" className="rounded-lg p-1.5 text-muted hover:bg-surface hover:text-fg">
-                <Eye className="size-4" />
-              </a>
-            )}
-            <a href={`${base}${encodeURIComponent(a.part)}`} download={a.name} className="rounded-lg p-1.5 text-muted hover:bg-surface hover:text-fg">
+    <div className="mt-4 space-y-2">
+      <div className="flex flex-wrap gap-2">
+        {body.attachments.map((a) => (
+          <div key={a.part} className="flex max-w-full items-center rounded-2xl border border-line bg-surface-2 py-1 pr-1 pl-1" {...contextMenu(() => items(a))}>
+            <button onClick={() => viewAttachment(id, a)} className="flex min-w-0 items-center gap-2.5 rounded-xl py-1 pr-1.5 pl-2 text-left hover:bg-surface">
+              {a.type.startsWith("image/") ? <ImageIcon className="size-4 shrink-0 text-accent" /> : <FileText className="size-4 shrink-0 text-accent" />}
+              <span className="min-w-0">
+                <span className="block max-w-[200px] truncate text-[13.5px] font-semibold">{a.name}</span>
+                <span className="block text-[12px] text-subtle">{formatBytes(a.size, locale)}</span>
+              </span>
+            </button>
+            <button onClick={() => save(a)} title={needsShareSheet() ? t("viewer.share") : t("menu.saveAttachment")} className="rounded-lg p-1.5 text-muted hover:bg-surface hover:text-fg">
               <Download className="size-4" />
-            </a>
+            </button>
+            <button onClick={(e) => menu.openAt(e.currentTarget, items(a))} title={t("common.more")} className="rounded-lg p-1.5 text-muted hover:bg-surface hover:text-fg">
+              <MoreHorizontal className="size-4" />
+            </button>
           </div>
-        );
-      })}
-      {cloudPart && (
+        ))}
+      </div>
+      {files.length > 1 && (
+        <div className="flex flex-wrap gap-1">
+          <button onClick={() => setCloudParts(files.map((a) => a.part))} className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-[13px] font-semibold text-accent hover:bg-accent-soft">
+            <Cloud className="size-3.5" /> {t("cloud.storeAll", { n: files.length })}
+          </button>
+          <button onClick={() => paperlessFor(body, files.map((a) => a.part), false)} className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-[13px] font-semibold text-accent hover:bg-accent-soft">
+            <FileStack className="size-3.5" /> {t("paperless.sendAll", { n: files.length })}
+          </button>
+        </div>
+      )}
+      {menu.node}
+      {cloudParts && (
         <CloudPicker
           mode="folder"
           title={t("cloud.storeOne")}
@@ -131,13 +136,13 @@ function Attachments({ body }: { body: MessageBody }) {
           remember="store"
           onPick={async (sid, x) => {
             try {
-              const r = await api<{ saved: string[] }>(`/mail/messages/${body.message.id}/cloud`, { body: { sourceId: sid, folder: x.path, pdf: false, attachments: true, parts: [cloudPart.part] } });
+              const r = await api<{ saved: string[] }>(`/mail/messages/${id}/cloud`, { body: { sourceId: sid, folder: x.path, pdf: false, attachments: true, parts: cloudParts } });
               toast({ text: t("cloud.stored", { n: r.saved.length }) });
             } catch (e) {
               toast({ text: errorMessage(t, e), tone: "danger" });
             }
           }}
-          onClose={() => setCloudPart(null)}
+          onClose={() => setCloudParts(null)}
         />
       )}
     </div>
@@ -175,6 +180,8 @@ function MessageCard({ summary, expanded, onToggle, onReply }: { summary: Messag
   const [images, setImages] = useState(false);
   const [original, setOriginal] = useState(false);
   const [details, setDetails] = useState(false);
+  const [store, setStore] = useState(false);
+  const fileMenu = useMenu();
   const body = useMessageBody(summary.id, images);
   const dark = useIsDark();
   const accounts = useAccounts();
@@ -336,6 +343,24 @@ function MessageCard({ summary, expanded, onToggle, onReply }: { summary: Messag
       </div>
 
       {b && <Attachments body={b} />}
+      {fileMenu.node}
+      {store && (
+        <CloudPicker
+          mode="folder"
+          title={t("cloud.store")}
+          confirm={t("cloud.storeHere")}
+          remember="store"
+          onPick={async (sid, x) => {
+            try {
+              const r = await api<{ saved: string[] }>(`/mail/messages/${m.id}/cloud`, { body: { sourceId: sid, folder: x.path, pdf: true, attachments: true } });
+              toast({ text: t("cloud.stored", { n: r.saved.length }) });
+            } catch (e) {
+              toast({ text: errorMessage(t, e), tone: "danger" });
+            }
+          }}
+          onClose={() => setStore(false)}
+        />
+      )}
 
       {b && (
         <div className="mt-5 flex flex-wrap gap-2">
@@ -349,6 +374,20 @@ function MessageCard({ summary, expanded, onToggle, onReply }: { summary: Messag
           )}
           <Button size="sm" icon={<CornerUpRight className="size-3.5" />} onClick={() => onReply(b, "forward")}>
             {t("mail.forward")}
+          </Button>
+          <Button
+            size="sm"
+            icon={<Archive className="size-3.5" />}
+            onClick={(e) => {
+              const files = b.attachments.filter((a) => !a.inline);
+              fileMenu.openAt(e.currentTarget, [
+                { label: needsShareSheet() ? t("mail.pdfView") : t("mail.pdf"), icon: <FileDown />, onClick: () => (needsShareSheet() ? viewMailPdf(m.id, m.subject) : download({ url: `/api/mail/messages/${m.id}/pdf` })) },
+                { label: t("cloud.store"), icon: <Cloud />, onClick: () => setStore(true) },
+                { label: t("paperless.sendMail"), icon: <FileStack />, onClick: () => paperlessFor(b, files.map((a) => a.part), !files.length) },
+              ]);
+            }}
+          >
+            {t("mail.file")}
           </Button>
           {m.role === "drafts" && (
             <Button size="sm" variant="primary" onClick={() => openCompose(draftFrom(b))}>
@@ -643,11 +682,7 @@ export function Reader({
     {
       label: t("mail.pdf"),
       icon: <FileDown />,
-      onClick: () => {
-        const a = document.createElement("a");
-        a.href = `/api/mail/messages/${clicked.id}/pdf`;
-        a.click();
-      },
+      onClick: () => (needsShareSheet() ? viewMailPdf(clicked.id, clicked.subject) : download({ url: `/api/mail/messages/${clicked.id}/pdf` })),
     },
     { label: t("cloud.store"), icon: <Cloud />, onClick: () => setCloudFor(clicked.id) },
     {
