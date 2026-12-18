@@ -7,7 +7,7 @@ const de = {
   "app.name": "Photon",
   "app.tagline": "Alle Postfächer an einem Ort.",
 
-  "nav.mail": "Post",
+  "nav.mail": "Mail",
   "viewer.zoomIn": "Vergrößern",
   "viewer.zoomOut": "Verkleinern",
   "viewer.zoomReset": "Auf Seitenbreite zurücksetzen",
