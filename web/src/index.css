@@ -114,6 +114,9 @@
 
 html {
   background: var(--bg);
+  /* No rubber band for the whole window (iPad/iPhone): the fixed sidebar and tab bar would stay put while
+     everything else is pulled down. Lists and panes keep their own bounce. */
+  overscroll-behavior: none;
   -webkit-text-size-adjust: 100%;
   -webkit-tap-highlight-color: transparent;
   /* No double-tap zoom; taps fire without the 300 ms delay. */
@@ -122,6 +125,7 @@ html {
 
 body {
   margin: 0;
+  overscroll-behavior: none;
   min-height: 100dvh;
   color: var(--fg);
   font-family: var(--font-sans);
@@ -414,6 +418,14 @@ body::before {
   text-overflow: ellipsis;
   pointer-events: none;
   box-shadow: 0 16px 36px -12px rgb(0 0 0 / 0.5);
+}
+
+/* Full-height pages (mail, contacts, calendar …) scroll inside their panes only: the window itself must not
+   move, not even by the few pixels the safe-area arithmetic can leave over. */
+html.pane-page,
+html.pane-page body {
+  overflow: hidden;
+  height: 100%;
 }
 
 /* Mail view: fills the screen below the status bar; on phones it ends above the tab bar. */

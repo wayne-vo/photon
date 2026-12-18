@@ -323,14 +323,31 @@ export function useMailEvents(onNew?: (mails: { id: number; fromName: string; fr
         void invalidateMail(qc);
       }, 400);
     };
+    // The server sends "hello" on connect and a "ping" every 25 s. A connection that stays silent longer is dead
+    // (iPad/iPhone after sleep, a proxy that dropped it without telling) and is opened again.
+    let lastSign = Date.now();
+    const alive = () => (lastSign = Date.now());
     const open = () => {
+      es?.close();
+      window.clearTimeout(timer);
+      lastSign = Date.now();
       es = new EventSource("/api/mail/events");
-      es.addEventListener("messages", refresh);
-      es.addEventListener("account", refresh);
-      es.addEventListener("sent", refresh);
-      es.addEventListener("sendError", refresh);
-      es.addEventListener("dav", () => void qc.invalidateQueries({ queryKey: ["dav"] }));
+      // Events sent while the connection was down are lost: catch up on every (re)connect.
+      es.addEventListener("hello", () => {
+        alive();
+        refresh();
+      });
+      es.addEventListener("ping", alive);
+      es.addEventListener("messages", () => (alive(), refresh()));
+      es.addEventListener("account", () => (alive(), refresh()));
+      es.addEventListener("sent", () => (alive(), refresh()));
+      es.addEventListener("sendError", () => (alive(), refresh()));
+      es.addEventListener("dav", () => {
+        alive();
+        void qc.invalidateQueries({ queryKey: ["dav"] });
+      });
       es.addEventListener("new", (e) => {
+        alive();
         refresh();
         try {
           onNew?.((JSON.parse((e as MessageEvent).data) as { mails: { id: number; fromName: string; from: string; subject: string }[] }).mails);
@@ -340,17 +357,34 @@ export function useMailEvents(onNew?: (mails: { id: number; fromName: string; fr
       });
       es.onerror = () => {
         es?.close();
+        es = null;
+        window.clearTimeout(timer);
         timer = window.setTimeout(open, 5000);
       };
     };
     open();
-    const onVisible = () => {
-      if (document.visibilityState === "visible") void invalidateMail(qc);
+    const watchdog = window.setInterval(() => {
+      if (document.visibilityState !== "visible") return;
+      if (Date.now() - lastSign > 60_000) open();
+    }, 15_000);
+    const wake = () => {
+      if (document.visibilityState !== "visible") return;
+      void invalidateMail(qc);
+      // Back from sleep: the old connection is most likely gone even if the browser has not noticed yet.
+      if (!es || es.readyState !== EventSource.OPEN || Date.now() - lastSign > 30_000) open();
     };
+    const onVisible = wake;
+    window.addEventListener("pageshow", wake);
+    window.addEventListener("online", wake);
+    window.addEventListener("focus", wake);
     document.addEventListener("visibilitychange", onVisible);
     return () => {
       es?.close();
       window.clearTimeout(timer);
+      window.clearInterval(watchdog);
+      window.removeEventListener("pageshow", wake);
+      window.removeEventListener("online", wake);
+      window.removeEventListener("focus", wake);
       document.removeEventListener("visibilitychange", onVisible);
     };
   }, [qc, onNew]);

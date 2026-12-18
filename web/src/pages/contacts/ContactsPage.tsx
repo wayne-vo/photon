@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { BookUser, Cake, ChevronLeft, Copy, Globe, Mail, MapPin, Pencil, Phone, Plus, RefreshCw, Search, StickyNote, Trash2, Users, X } from "lucide-react";
+import { ArrowDownAZ, BookUser, Cake, Check, ChevronLeft, Copy, Globe, Mail, MapPin, Pencil, Phone, Plus, RefreshCw, Search, StickyNote, Trash2, Users, X } from "lucide-react";
 import { api } from "@/lib/api";
 import { errorMessage, useT, type MessageKey } from "@/lib/i18n";
 import {
@@ -10,7 +10,8 @@ import {
 } from "@/lib/dav";
 import { initials, senderColor } from "@/lib/mail";
 import { openCompose } from "@/lib/compose";
-import { contextMenu, copyText, type MenuItem } from "@/components/Menu";
+import { contextMenu, copyText, showMenu, type MenuItem } from "@/components/Menu";
+import { usePref } from "@/lib/prefs";
 import { askConfirm } from "@/components/Prompt";
 import { toast } from "@/components/Toast";
 import { Button, Field, Input, Spinner, cn } from "@/components/ui";
@@ -62,6 +63,26 @@ export function contactMenu(t: ReturnType<typeof useT>["t"], c: ContactSummary |
   ];
 }
 
+type SortBy = "family" | "given";
+type ShowAs = "givenFirst" | "familyFirst";
+
+/** Name as shown in the list, following the user's choice (companies and single names stay as they are). */
+export function listName(c: ContactSummary, showAs: ShowAs) {
+  if (showAs === "familyFirst" && c.family && c.given) return `${c.family}, ${c.given}`;
+  return c.name;
+}
+
+/** The text a contact is sorted and grouped by. */
+function sortText(c: ContactSummary, by: SortBy) {
+  const given = c.given.trim();
+  const family = c.family.trim();
+  const fallback = (c.name || c.org || c.emails[0]?.value || "").trim();
+  if (by === "family") return family ? `${family} ${given}` : given || fallback;
+  return given ? `${given} ${family}` : family || fallback;
+}
+
+const collator = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
+
 function NoSources() {
   const { t } = useT();
   return (
@@ -97,21 +118,38 @@ function ContactList({ activeId, onOpen, onNew, remove }: { activeId: number | n
   const cols = useCollections("contacts");
   const readOnly = useMemo(() => new Set(cols.list.filter((c) => c.readOnly).map((c) => c.id)), [cols.list]);
   const navigate = useNavigate();
+  const [sortBy, setSortBy] = usePref<SortBy>("contacts.sortBy", "family");
+  const [showAs, setShowAs] = usePref<ShowAs>("contacts.showAs", "givenFirst");
   const groups = useMemo(() => {
+    const items = (list.data ?? []).map((c) => ({ c, key: sortText(c, sortBy) }));
+    // Letters first, then everything else ("#"), each alphabetically.
+    const isLetter = (k: string) => /^\p{L}/u.test(k);
+    items.sort((a, b) => Number(!isLetter(a.key)) - Number(!isLetter(b.key)) || collator.compare(a.key, b.key) || a.c.id - b.c.id);
     const g: { letter: string; items: ContactSummary[] }[] = [];
-    for (const c of list.data ?? []) {
-      const l = (c.name.trim()[0] ?? "#").toLocaleUpperCase();
-      const letter = /\p{L}/u.test(l) ? l : "#";
+    for (const { c, key } of items) {
+      const first = key[0] ?? "";
+      const letter = isLetter(key) ? first.normalize("NFD")[0].toLocaleUpperCase() : "#";
       if (g.at(-1)?.letter !== letter) g.push({ letter, items: [] });
       g.at(-1)!.items.push(c);
     }
     return g;
-  }, [list.data]);
+  }, [list.data, sortBy]);
+  const sortMenu = (): MenuItem[] => {
+    const mark = (on: boolean) => (on ? <Check /> : <span />);
+    return [
+      { label: t("contacts.sortBy"), disabled: true },
+      { label: t("contacts.sortFamily"), icon: mark(sortBy === "family"), onClick: () => setSortBy("family") },
+      { label: t("contacts.sortGiven"), icon: mark(sortBy === "given"), onClick: () => setSortBy("given") },
+      { label: t("contacts.showAs"), disabled: true, separator: true },
+      { label: t("contacts.showGivenFirst"), icon: mark(showAs === "givenFirst"), onClick: () => setShowAs("givenFirst") },
+      { label: t("contacts.showFamilyFirst"), icon: mark(showAs === "familyFirst"), onClick: () => setShowAs("familyFirst") },
+    ];
+  };
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="shrink-0 px-3 pt-3 pb-2 md:px-4">
         <div className="flex items-center gap-1">
-          <h1 className="min-w-0 flex-1 truncate font-display text-[24px] leading-tight font-extrabold tracking-tight md:text-[26px]">{t("nav.contacts")}</h1>
+          <h1 {...contextMenu(sortMenu)} className="min-w-0 flex-1 truncate font-display text-[24px] leading-tight font-extrabold tracking-tight md:text-[26px]">{t("nav.contacts")}</h1>
           <button
             onClick={async () => {
               toast({ text: t("dav.syncing"), ms: 1500 });
@@ -122,6 +160,17 @@ function ContactList({ activeId, onOpen, onNew, remove }: { activeId: number | n
             title={t("common.refresh")}
           >
             <RefreshCw className={cn("size-[19px]", list.isFetching && "animate-spin")} />
+          </button>
+          <button
+            onClick={(e) => {
+              const r = e.currentTarget.getBoundingClientRect();
+              showMenu(r.left, r.bottom + 4, sortMenu());
+            }}
+            className="rounded-xl p-2 text-muted hover:bg-surface-2 hover:text-fg"
+            title={t("contacts.sort")}
+            aria-label={t("contacts.sort")}
+          >
+            <ArrowDownAZ className="size-[19px]" />
           </button>
           <button onClick={onNew} disabled={!cols.writable.length} className="rounded-xl p-2 text-accent hover:bg-accent-soft disabled:opacity-40" title={t("contacts.new")}>
             <Plus className="size-[21px]" />
@@ -160,7 +209,7 @@ function ContactList({ activeId, onOpen, onNew, remove }: { activeId: number | n
                 >
                   <ContactAvatar c={c} />
                   <div className="min-w-0 flex-1">
-                    <div className="truncate text-[15px] font-semibold">{c.name || c.emails[0]?.value || t("contacts.noName")}</div>
+                    <div className="truncate text-[15px] font-semibold">{listName(c, showAs) || c.org || c.emails[0]?.value || t("contacts.noName")}</div>
                     <div className="truncate text-[13px] text-muted">{c.org || c.emails[0]?.value || c.phones[0]?.value || "\u00a0"}</div>
                   </div>
                   {cols.list.length > 1 && <span className="size-2 shrink-0 rounded-full" style={{ background: c.color }} />}

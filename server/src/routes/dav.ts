@@ -92,11 +92,13 @@ function publicSource(s: SourceView) {
 
 const areaCond = (a: string | undefined): [string, string[]] => (a === "private" || a === "work" ? [" AND s.area = ?", [a]] : ["", []]);
 
-function contactSummary(r: { id: number; collection_id: number; name: string; org: string; emails: string; phones: string; has_photo: number; birthday: string; color: string }) {
+function contactSummary(r: { id: number; collection_id: number; name: string; given?: string; family?: string; org: string; emails: string; phones: string; has_photo: number; birthday: string; color: string }) {
   return {
     id: r.id,
     collectionId: r.collection_id,
     name: r.name,
+    given: r.given ?? "",
+    family: r.family ?? "",
     org: r.org,
     emails: JSON.parse(r.emails) as { type: string; value: string }[],
     phones: JSON.parse(r.phones) as { type: string; value: string }[],
@@ -306,7 +308,7 @@ export const davRoutes = new Hono<AppEnv>()
     const [ac, ap] = areaCond(c.req.query("area"));
     const like = `%${q}%`;
     const rows = all<Parameters<typeof contactSummary>[0]>(
-      `SELECT k.id, k.collection_id, k.name, k.org, k.emails, k.phones, k.has_photo, k.birthday, c.color FROM dav_contacts k
+      `SELECT k.id, k.collection_id, k.name, k.given, k.family, k.org, k.emails, k.phones, k.has_photo, k.birthday, c.color FROM dav_contacts k
        JOIN dav_collections c ON c.id = k.collection_id JOIN dav_sources s ON s.id = c.source_id
        WHERE s.user_id = ? AND c.enabled = 1 AND s.contacts = 1${ac}${q ? " AND (lower(k.name) LIKE ? OR lower(k.org) LIKE ? OR lower(k.emails) LIKE ? OR k.phones LIKE ?)" : ""}
        ORDER BY k.sort COLLATE NOCASE, k.id`,

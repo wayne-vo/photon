@@ -172,10 +172,10 @@ async function call(key: string, path: string, init: { method?: string; body?: u
       method: init.method ?? (init.body ? "POST" : "GET"),
       headers: { "x-api-key": key, "anthropic-version": VERSION, "content-type": "application/json" },
       body: init.body ? JSON.stringify(init.body) : undefined,
-      signal: init.signal ?? AbortSignal.timeout(120_000),
+      signal: init.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(180_000)]) : AbortSignal.timeout(180_000),
     });
   } catch (e) {
-    if ((e as Error).name === "AbortError") throw e;
+    if ((e as Error).name === "AbortError" && init.signal?.aborted) throw e;
     throw new AiError("ai_unreachable", 502, (e as Error).message);
   }
   if (!r.ok) throw await apiError(r);
@@ -200,6 +200,8 @@ export async function models(key: string) {
 
 export type Block =
   | { type: "text"; text: string }
+  | { type: "thinking"; thinking: string; signature: string }
+  | { type: "redacted_thinking"; data: string }
   | { type: "tool_use"; id: string; name: string; input: unknown }
   | { type: "tool_result"; tool_use_id: string; content: string; is_error?: boolean };
 export interface Msg {
@@ -283,17 +285,21 @@ export async function stream(userId: string, r: Request, onText: (t: string) => 
         break;
       case "content_block_start": {
         const b = e.content_block as Block;
-        blocks[e.index as number] = b.type === "tool_use" ? { ...b, input: {}, json: "" } : b.type === "text" ? { type: "text", text: "" } : b;
+        // Thinking blocks must go back to the API exactly as they came (text and signature), so they are assembled too.
+        blocks[e.index as number] =
+          b.type === "tool_use" ? { ...b, input: {}, json: "" } : b.type === "text" ? { type: "text", text: "" } : b.type === "thinking" ? { type: "thinking", thinking: "", signature: "" } : b;
         break;
       }
       case "content_block_delta": {
-        const d = e.delta as { type: string; text?: string; partial_json?: string };
+        const d = e.delta as { type: string; text?: string; partial_json?: string; thinking?: string; signature?: string };
         const b = blocks[e.index as number];
         if (!b) break;
         if (d.type === "text_delta" && b.type === "text") {
           b.text += d.text ?? "";
           onText(d.text ?? "");
         } else if (d.type === "input_json_delta" && b.type === "tool_use") b.json = (b.json ?? "") + (d.partial_json ?? "");
+        else if (d.type === "thinking_delta" && b.type === "thinking") b.thinking += d.thinking ?? "";
+        else if (d.type === "signature_delta" && b.type === "thinking") b.signature += d.signature ?? "";
         break;
       }
       case "content_block_stop": {
@@ -318,7 +324,14 @@ export async function stream(userId: string, r: Request, onText: (t: string) => 
   };
   try {
     for (;;) {
-      const { done, value } = await reader.read();
+      let chunk: ReadableStreamReadResult<Uint8Array>;
+      try {
+        chunk = await reader.read();
+      } catch (err) {
+        if (r.signal?.aborted) throw err;
+        throw new AiError("ai_unreachable", 502, `stream broke off: ${(err as Error).message}`);
+      }
+      const { done, value } = chunk;
       if (done) break;
       buf += dec.decode(value, { stream: true });
       let i: number;

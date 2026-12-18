@@ -99,6 +99,7 @@ serve({ fetch: app.fetch, port: config.port, hostname: config.host, serverOption
   rules.setup();
   sync.startAll();
   dav.onChange((userId) => sync.emit({ type: "dav", userId }));
+  dav.backfillContactNames();
   dav.startAll();
   pruneCache();
   setInterval(pruneCache, 24 * 3600_000).unref();

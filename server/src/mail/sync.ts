@@ -115,6 +115,7 @@ class Connection {
   stopped = false;
   attempts = 0;
   timer?: NodeJS.Timeout;
+  inboxTimer?: NodeJS.Timeout;
   restart?: NodeJS.Timeout;
   idleRestart?: NodeJS.Timeout;
 
@@ -217,6 +218,12 @@ class Connection {
     }
     clearInterval(this.timer);
     this.timer = setInterval(() => void this.round().catch(() => undefined), 120_000);
+    // Some servers (iCloud) announce new mail over IDLE late or not at all: look into the inbox every minute too.
+    clearInterval(this.inboxTimer);
+    this.inboxTimer = setInterval(() => {
+      const inbox = roleFolder(this.id, "inbox");
+      if (inbox) this.schedule(inbox.id, 0);
+    }, 60_000);
   }
 
   retryLater() {
@@ -293,6 +300,7 @@ class Connection {
   async stop() {
     this.stopped = true;
     clearInterval(this.timer);
+    clearInterval(this.inboxTimer);
     clearTimeout(this.restart);
     clearTimeout(this.idleRestart);
     for (const t of this.scheduled.values()) clearTimeout(t);

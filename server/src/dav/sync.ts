@@ -263,12 +263,24 @@ function storeContacts(collectionId: number, objects: { url: string; etag?: stri
       const v = parseVCard(o.data);
       if (v.group) continue;
       run(
-        `INSERT INTO dav_contacts (collection_id, href, etag, uid, data, name, sort, org, emails, phones, birthday, has_photo) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO dav_contacts (collection_id, href, etag, uid, data, name, sort, org, emails, phones, birthday, has_photo, given, family, names_done) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
          ON CONFLICT (collection_id, href) DO UPDATE SET etag = excluded.etag, uid = excluded.uid, data = excluded.data, name = excluded.name, sort = excluded.sort,
-         org = excluded.org, emails = excluded.emails, phones = excluded.phones, birthday = excluded.birthday, has_photo = excluded.has_photo`,
+         given = excluded.given, family = excluded.family, names_done = 1, org = excluded.org, emails = excluded.emails, phones = excluded.phones, birthday = excluded.birthday, has_photo = excluded.has_photo`,
         collectionId, o.url, o.etag ?? "", v.uid, o.data, v.fields.name, sortKey(v.fields), v.fields.org,
-        JSON.stringify(v.fields.emails), JSON.stringify(v.fields.phones), v.fields.birthday, v.hasPhoto ? 1 : 0,
+        JSON.stringify(v.fields.emails), JSON.stringify(v.fields.phones), v.fields.birthday, v.hasPhoto ? 1 : 0, v.fields.given, v.fields.family,
       );
+    }
+  });
+}
+
+/** Contacts cached before given/family had their own columns get them once (migration 8). */
+export function backfillContactNames() {
+  const rows = all<{ id: number; data: string }>("SELECT id, data FROM dav_contacts WHERE names_done = 0");
+  if (!rows.length) return;
+  tx(() => {
+    for (const r of rows) {
+      const f = parseVCard(r.data).fields;
+      run("UPDATE dav_contacts SET given = ?, family = ?, names_done = 1 WHERE id = ?", f.given, f.family, r.id);
     }
   });
 }

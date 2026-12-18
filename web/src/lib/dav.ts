@@ -55,6 +55,8 @@ export interface ContactSummary {
   id: number;
   collectionId: number;
   name: string;
+  given: string;
+  family: string;
   org: string;
   emails: Labeled[];
   phones: Labeled[];

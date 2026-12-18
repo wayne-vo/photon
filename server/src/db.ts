@@ -374,6 +374,12 @@ const migrations: string[] = [
     fetched_at INTEGER NOT NULL
   );
   `,
+  // 8: given and family name of contacts (sorting by first or last name); filled in by dav/sync.ts
+  `
+  ALTER TABLE dav_contacts ADD COLUMN given TEXT NOT NULL DEFAULT '';
+  ALTER TABLE dav_contacts ADD COLUMN family TEXT NOT NULL DEFAULT '';
+  ALTER TABLE dav_contacts ADD COLUMN names_done INTEGER NOT NULL DEFAULT 0;
+  `,
 ];
 
 function migrate() {
