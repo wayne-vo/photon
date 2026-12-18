@@ -5,12 +5,13 @@ import {
   Bold, CalendarClock, ChevronDown, Clock, FileText, Italic, Link2, List, ListOrdered, Loader2, Maximize2, Minimize2, Paperclip, Quote, Send, Trash2, Underline, X,
 } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
-import { closeCompose, openCompose, useCompose, type ComposeAttachment, type ComposeState } from "@/lib/compose";
+import { closeCompose, openCompose, signatureFor, useCompose, type ComposeAttachment, type ComposeState } from "@/lib/compose";
 import { errorMessage, useT } from "@/lib/i18n";
 import { accountName, invalidateMail, useAccounts, type Account, type Person } from "@/lib/mail";
 import { usePref } from "@/lib/prefs";
 import { formatBytes } from "@/lib/format";
 import { toast } from "@/components/Toast";
+import { askConfirm } from "@/components/Prompt";
 import { useMenu } from "@/components/Menu";
 import { Button, cn } from "@/components/ui";
 
@@ -206,6 +207,7 @@ function ComposerWindow({ initial }: { initial: ComposeState }) {
     );
   }, [all, s.from, s.accountId]);
 
+
   useEffect(() => {
     if (editor.current && !editor.current.innerHTML) {
       editor.current.innerHTML = initial.html || "<div><br></div>";
@@ -221,6 +223,30 @@ function ComposerWindow({ initial }: { initial: ComposeState }) {
       }
     }
   }, [initial]);
+
+  // The signature follows the sender: switching "From" swaps it; a new mail gets one at the start.
+  const sigKey = useRef<string | null>(null);
+  useEffect(() => {
+    const el = editor.current;
+    if (!el || !sender || !accounts.data) return;
+    const key = `${sender.accountId}|${sender.email}`;
+    const first = sigKey.current === null;
+    if (sigKey.current === key) return;
+    sigKey.current = key;
+    const sig = signatureFor(accounts.data.find((a) => a.id === sender.accountId), sender.email);
+    let box = el.querySelector<HTMLElement>(".photon-signature");
+    if (!box) {
+      // A new mail (or an old draft): the box goes below the text.
+      if (!sig) return;
+      el.insertAdjacentHTML("beforeend", `<div><br></div><div class="photon-signature"></div>`);
+      box = el.querySelector<HTMLElement>(".photon-signature")!;
+    } else if (first && box.innerHTML.trim()) return; // a reply/draft that already has one
+    box.innerHTML = sig;
+    const prev = box.previousElementSibling;
+    const blank = prev?.innerHTML === "<br>";
+    if (sig && !blank) box.insertAdjacentHTML("beforebegin", "<div><br></div>");
+    if (!sig && blank && prev?.previousElementSibling) prev.remove();
+  }, [sender, accounts.data, initial.html, initial.kind]);
 
   const payload = useCallback(() => {
     const html = editor.current?.innerHTML ?? "";
@@ -305,9 +331,16 @@ function ComposerWindow({ initial }: { initial: ComposeState }) {
     if (!sender) return toast({ text: t("mail.noSender"), tone: "danger" });
     if (!s.to.length && !s.cc.length && !s.bcc.length) return toast({ text: t("mail.noRecipient"), tone: "danger" });
     if (s.attachments.some((a) => a.uploading)) return toast({ text: t("mail.stillUploading") });
-    const text = editor.current?.innerText ?? "";
-    if (!s.subject.trim() && !window.confirm(t("mail.confirmNoSubject"))) return;
-    if (/\b(anhang|anbei|angehängt|attached|attachment)\b/i.test(text.split(/\n>|Am .* schrieb/)[0]) && !s.attachments.length && !window.confirm(t("mail.confirmNoAttachment")))
+    // Only the own text counts: quoted mails and the signature are left out.
+    const own = editor.current?.cloneNode(true) as HTMLElement | undefined;
+    own?.querySelectorAll("blockquote, .photon-signature").forEach((x) => x.remove());
+    const text = `${s.subject}\n${(own?.innerText ?? "").split(/\n(Am .{4,80} schrieb|On .{4,80} wrote|-{3,} ?(Weitergeleitete|Forwarded))/)[0]}`;
+    if (!s.subject.trim() && !(await askConfirm({ title: t("mail.noSubjectTitle"), text: t("mail.confirmNoSubject"), confirm: t("mail.sendAnyway") }))) return;
+    if (
+      !s.attachments.length &&
+      /(\banbei\b|\bim anhang\b|\bals anhang\b|\bangehängt|\bbeigefügt|\bin der anlage\b|\banlage\b|\battached\b|\battachment|\benclosed\b|\bsiehe anhang)/i.test(text) &&
+      !(await askConfirm({ title: t("mail.attachmentTitle"), text: t("mail.confirmNoAttachment"), confirm: t("mail.sendAnyway") }))
+    )
       return;
     setSending(true);
     try {

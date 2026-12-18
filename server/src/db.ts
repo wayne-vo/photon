@@ -302,6 +302,24 @@ const migrations: string[] = [
   );
   CREATE INDEX dav_events_range ON dav_events(collection_id, start);
   `,
+  // 4: signatures per sender address, mail rules
+  `
+  ALTER TABLE identities ADD COLUMN signature TEXT NOT NULL DEFAULT '';
+  CREATE TABLE mail_rules (
+    id INTEGER PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    account_id INTEGER REFERENCES accounts(id) ON DELETE CASCADE,
+    name TEXT NOT NULL DEFAULT '',
+    enabled INTEGER NOT NULL DEFAULT 1,
+    match TEXT NOT NULL DEFAULT 'all',
+    conditions TEXT NOT NULL DEFAULT '[]',
+    actions TEXT NOT NULL DEFAULT '{}',
+    position INTEGER NOT NULL DEFAULT 0,
+    hits INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX mail_rules_user ON mail_rules(user_id, position);
+  `,
 ];
 
 function migrate() {

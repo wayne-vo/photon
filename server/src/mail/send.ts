@@ -141,6 +141,16 @@ async function compose(userId: string, d: Outgoing, a: AccountRow): Promise<Mail
     headers: { "X-Mailer": "Photon" },
     attachments: [],
   };
+  // Pictures pasted into the text or the signature (data: URLs) travel as inline attachments: many mail apps block data: images.
+  if (m.html) {
+    let n = 0;
+    m.html = (m.html as string).replace(/(<img\b[^>]*?\bsrc=")data:(image\/(?:png|jpe?g|gif|webp));base64,([A-Za-z0-9+/=\s]+)(")/gi, (_all, pre: string, type: string, b64: string, post: string) => {
+      if (n >= 40) return _all;
+      const cid = `img${++n}.${crypto.randomBytes(6).toString("hex")}@photon`;
+      m.attachments!.push({ cid, filename: `bild${n}.${type.split("/")[1].replace("jpeg", "jpg")}`, contentType: type, content: Buffer.from(b64.replace(/\s+/g, ""), "base64"), contentDisposition: "inline" });
+      return `${pre}cid:${cid}${post}`;
+    });
+  }
   if (d.replyToMsgid) {
     m.inReplyTo = d.replyToMsgid;
     m.references = [...((d.refs || "").match(/<[^>]+>/g) || []), d.replyToMsgid].slice(-20).join(" ");

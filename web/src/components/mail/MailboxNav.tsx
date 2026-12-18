@@ -7,7 +7,10 @@ import {
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { errorMessage, useT, type MessageKey } from "@/lib/i18n";
-import { accountName, boxPath, invalidateMail, undo, useAccounts, useArea, useOverview, type Account, type AreaFilter, type Folder as FolderT } from "@/lib/mail";
+import {
+  accountName, boxPath, DRAG_MIME, expandThreadIds, invalidateMail, undo, useAccounts, useArea, useMailAction, useOverview,
+  type Account, type AreaFilter, type DragMails, type Folder as FolderT,
+} from "@/lib/mail";
 import { contextMenu, type MenuItem } from "@/components/Menu";
 import { askConfirm, askText } from "@/components/Prompt";
 import { toast } from "@/components/Toast";
@@ -49,21 +52,43 @@ const ROLE_KEY: Record<string, MessageKey> = {
 };
 const ROLE_ORDER = ["inbox", "drafts", "sent", "archive", "junk", "trash"];
 
-function Row({ to, icon: Icon, label, count, color, depth = 0, onNavigate, end = true, trailing, menu }: {
+function Row({ to, icon: Icon, label, count, color, depth = 0, onNavigate, end = true, trailing, menu, onDropMails }: {
   to: string; icon: typeof Inbox; label: string; count?: number; color?: string; depth?: number; onNavigate?: () => void; end?: boolean; trailing?: ReactNode;
   menu?: () => MenuItem[];
+  /** Mails dragged from the list land here. */
+  onDropMails?: (d: DragMails) => void;
 }) {
   const ctx = menu ? contextMenu(menu) : undefined;
+  const [over, setOver] = useState(false);
+  const accepts = (e: React.DragEvent) => !!onDropMails && e.dataTransfer.types.includes(DRAG_MIME);
   return (
     <NavLink
       to={to}
       end={end}
       onClick={onNavigate}
       {...ctx}
+      onDragOver={(e) => {
+        if (!accepts(e)) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "move";
+        setOver(true);
+      }}
+      onDragLeave={() => setOver(false)}
+      onDrop={(e) => {
+        setOver(false);
+        if (!accepts(e)) return;
+        e.preventDefault();
+        try {
+          onDropMails!(JSON.parse(e.dataTransfer.getData(DRAG_MIME)) as DragMails);
+        } catch {
+          /* not ours */
+        }
+      }}
       className={({ isActive }) =>
         cn(
           "group flex h-10 items-center gap-2.5 rounded-xl pr-2.5 text-[14px] font-semibold transition",
           isActive ? "bg-accent-soft text-fg" : "text-muted hover:bg-surface-2 hover:text-fg",
+          over && "bg-accent-soft text-fg ring-2 ring-accent",
         )
       }
       style={{ paddingLeft: 10 + depth * 14, ...ctx?.style }}
@@ -116,6 +141,22 @@ function AccountSection({ account, folders, onNavigate, onNewFolder }: { account
   const { roles, rest } = useMemo(() => folderTree(folders), [folders]);
   const canFolders = account.provider !== "disposable";
   const name = accountName(account, accounts.data);
+  const action = useMailAction();
+  /** Dropped mails move into the folder (only mails of this mailbox; IMAP can't move between accounts). */
+  const dropInto = (f: FolderT) => async (d: DragMails) => {
+    const all = await expandThreadIds(d.rows, d.threads);
+    const ids = [...all].filter(([, acc]) => acc === account.id).map(([id]) => id);
+    if (!ids.length) return toast({ text: t("dnd.otherMailbox"), tone: "danger" });
+    try {
+      const r = await action.mutateAsync({ ids, action: "move", target: f.id });
+      toast({
+        text: ids.length < all.size ? t("dnd.movedSome", { n: ids.length, folder: folderName(f, t) }) : t("dnd.moved", { n: ids.length, folder: folderName(f, t) }),
+        action: r.undo ? { label: t("mail.undo"), run: async () => { await undo(r.undo!); void invalidateMail(qc); } } : undefined,
+      });
+    } catch (e) {
+      toast({ text: errorMessage(t, e), tone: "danger" });
+    }
+  };
 
   const accountMenu = (): MenuItem[] => [
     { label: t("common.refresh"), icon: <RefreshCw />, onClick: () => void refresh(qc, t, { accountId: account.id }) },
@@ -208,12 +249,12 @@ function AccountSection({ account, folders, onNavigate, onNewFolder }: { account
       {open && (
         <div className="mt-1 space-y-0.5">
           {roles.map((f) => (
-            <Row key={f.id} to={boxPath(`folder:${f.id}`)} icon={ROLE_ICON[f.role] ?? Folder} label={folderName(f, t)} count={f.role === "inbox" || f.role === "junk" ? f.unread : f.role === "drafts" ? f.total : 0} onNavigate={onNavigate} menu={() => folderMenu(f)} />
+            <Row key={f.id} to={boxPath(`folder:${f.id}`)} icon={ROLE_ICON[f.role] ?? Folder} label={folderName(f, t)} count={f.role === "inbox" || f.role === "junk" ? f.unread : f.role === "drafts" ? f.total : 0} onNavigate={onNavigate} menu={() => folderMenu(f)} onDropMails={f.role === "drafts" || f.role === "sent" ? undefined : dropInto(f)} />
           ))}
           {rest.map((f) => {
             const depth = f.path.split(f.delimiter || "/").length - 1;
             return f.selectable ? (
-              <Row key={f.id} to={boxPath(`folder:${f.id}`)} icon={Folder} label={f.name} count={f.unread} depth={depth} onNavigate={onNavigate} menu={() => folderMenu(f)} />
+              <Row key={f.id} to={boxPath(`folder:${f.id}`)} icon={Folder} label={f.name} count={f.unread} depth={depth} onNavigate={onNavigate} menu={() => folderMenu(f)} onDropMails={dropInto(f)} />
             ) : (
               <div key={f.id} className="flex h-9 items-center gap-2.5 pr-2 text-[13.5px] font-semibold text-subtle" style={{ paddingLeft: 10 + depth * 14 }}>
                 <Folder className="size-[18px]" /> {f.name}
@@ -231,6 +272,12 @@ export function MailboxNav({ onNavigate, onNewFolder }: { onNavigate?: () => voi
   const qc = useQueryClient();
   const area = useArea();
   const overview = useOverview();
+  const action = useMailAction();
+  const flagDropped = async (d: DragMails) => {
+    const ids = [...(await expandThreadIds(d.rows, d.threads)).keys()];
+    await action.mutateAsync({ ids, action: "flag" }).catch(() => undefined);
+    toast({ text: t("mail.done.flagged") });
+  };
   const d = overview.data;
   const accounts = d?.accounts.filter((a) => a.enabled) ?? [];
   const smart: { box: string; icon: typeof Inbox; key: MessageKey; count?: number; color?: string }[] = [
@@ -257,6 +304,7 @@ export function MailboxNav({ onNavigate, onNewFolder }: { onNavigate?: () => voi
             count={s.count}
             color={s.color}
             onNavigate={onNavigate}
+            onDropMails={s.box === "flagged" ? (d) => void flagDropped(d) : undefined}
             menu={() => [
               ...(["drafts", "sent"].includes(s.box) ? [] : [{ label: t("menu.markAllRead"), icon: <MailOpen />, onClick: () => void markBoxRead(qc, t, s.box, area) }]),
               { label: t("common.refresh"), icon: <RefreshCw />, onClick: () => void refresh(qc, t, {}) },

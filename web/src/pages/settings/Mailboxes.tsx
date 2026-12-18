@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useSearchParams } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, AtSign, Check, ChevronRight, Copy, ExternalLink, Plus, Trash2, Wifi } from "lucide-react";
+import { AlertTriangle, AtSign, Check, ChevronRight, Copy, ExternalLink, PenLine, Plus, Trash2, Wifi } from "lucide-react";
+import { SignatureEditor } from "@/components/mail/SignatureEditor";
+import { toast } from "@/components/Toast";
 import { api, ApiError } from "@/lib/api";
 import { errorMessage, useT, type MessageKey } from "@/lib/i18n";
 import { accountName, invalidateMail, useAccounts, type Account, type Area } from "@/lib/mail";
@@ -340,9 +342,44 @@ function AddMailbox({ onClose }: { onClose: () => void }) {
   );
 }
 
+/** Signature of one sender address; empty = the mailbox's signature is used. */
+function IdentitySignature({ id, value, onDone }: { id: number; value: string; onDone: () => void }) {
+  const { t } = useT();
+  const [v, setV] = useState(value);
+  const [busy, setBusy] = useState(false);
+  return (
+    <div className="space-y-2 px-3 pb-3">
+      <SignatureEditor value={v} onChange={setV} placeholder={t("sig.identityPlaceholder")} />
+      <div className="flex justify-end gap-2">
+        <Button size="sm" variant="ghost" onClick={onDone}>{t("common.cancel")}</Button>
+        <Button
+          size="sm"
+          variant="primary"
+          loading={busy}
+          onClick={async () => {
+            setBusy(true);
+            try {
+              await api(`/mail/identities/${id}`, { method: "PATCH", body: { signature: v.trim() === "<br>" ? "" : v } });
+              toast({ text: t("common.saved") });
+              onDone();
+            } catch (e) {
+              toast({ text: errorMessage(t, e), tone: "danger" });
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          {t("common.save")}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 function Aliases({ a }: { a: Account }) {
   const { t } = useT();
   const qc = useQueryClient();
+  const [sigOpen, setSigOpen] = useState<number | null>(null);
   const [email, setEmail] = useState("");
   const [name, setName] = useState(a.name);
   const [err, setErr] = useState("");
@@ -351,7 +388,8 @@ function Aliases({ a }: { a: Account }) {
     <div className="space-y-3">
       <div className="overflow-hidden rounded-2xl border border-line">
         {a.identities.map((i, n) => (
-          <div key={i.id} className={cn("flex items-center gap-3 px-3 py-2.5", n > 0 && "border-t border-line")}>
+          <div key={i.id} className={cn(n > 0 && "border-t border-line")}>
+          <div className="flex items-center gap-3 px-3 py-2.5">
             <button
               onClick={async () => {
                 await api(`/mail/identities/${i.id}`, { method: "PATCH", body: { isDefault: true } });
@@ -366,6 +404,13 @@ function Aliases({ a }: { a: Account }) {
               <div className="truncate text-[14px] font-semibold">{i.email}</div>
               <div className="truncate text-[12.5px] text-subtle">{i.name || a.name || "–"}{i.isDefault ? ` · ${t("mailboxes.alias.default")}` : ""}</div>
             </div>
+            <button
+              onClick={() => setSigOpen(sigOpen === i.id ? null : i.id)}
+              title={t("mailboxes.signature")}
+              className={cn("rounded-lg p-1.5 hover:text-fg", i.signature ? "text-accent" : "text-subtle")}
+            >
+              <PenLine className="size-4" />
+            </button>
             {i.email !== a.email && (
               <button
                 onClick={async () => {
@@ -377,6 +422,8 @@ function Aliases({ a }: { a: Account }) {
                 <Trash2 className="size-4" />
               </button>
             )}
+          </div>
+          {sigOpen === i.id && <IdentitySignature id={i.id} value={i.signature} onDone={() => { setSigOpen(null); refresh(); }} />}
           </div>
         ))}
       </div>
@@ -468,10 +515,8 @@ function EditMailbox({ a, onClose }: { a: Account; onClose: () => void }) {
               <Field label={t("mailboxes.label")} hint={t("mailboxes.labelHint")}>{(id) => <Input id={id} value={f.label} onChange={(e) => setF({ ...f, label: e.target.value })} placeholder={a.email} />}</Field>
               <Field label={t("mailboxes.color")}>{() => <ColorPicker value={f.color} onChange={(color) => setF({ ...f, color })} />}</Field>
               {!disposable && (
-                <Field label={t("mailboxes.signature")}>
-                  {(id) => (
-                    <textarea id={id} rows={4} value={f.signature} onChange={(e) => setF({ ...f, signature: e.target.value })} className="w-full rounded-xl border border-line bg-surface-2 px-3.5 py-2.5 text-[15px] outline-none focus:border-accent" />
-                  )}
+                <Field label={t("mailboxes.signature")} hint={a.identities.length > 1 ? t("sig.accountHint") : undefined}>
+                  {() => <SignatureEditor value={f.signature} onChange={(signature) => setF((o) => ({ ...o, signature }))} placeholder={t("sig.placeholder")} />}
                 </Field>
               )}
               <label className="flex items-center justify-between gap-3 text-[14.5px] font-medium">

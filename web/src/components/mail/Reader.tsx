@@ -216,6 +216,22 @@ function MessageCard({ summary, expanded, onToggle, onReply }: { summary: Messag
         </div>
       </header>
 
+      {b && b.warnings?.length > 0 && !own && (
+        <div className="mt-3 rounded-2xl border border-danger/30 bg-danger-soft p-3 text-[13.5px]">
+          <div className="flex items-center gap-2 font-bold text-danger">
+            <ShieldAlert className="size-4" /> {t("phish.title")}
+          </div>
+          <ul className="mt-1.5 space-y-1 text-fg/90">
+            {b.warnings.map((w, i) => (
+              <li key={i}>
+                {t(`phish.${w.kind}` as "phish.links")} <span className="break-all text-muted">({w.detail})</span>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-1.5 text-[12.5px] text-muted">{t("phish.advice")}</p>
+        </div>
+      )}
+
       {b && (b.trackers > 0 || b.blockedImages > 0) && (
         <div className="mt-3 flex flex-wrap items-center gap-2 text-[12.5px] text-muted">
           {b.trackers > 0 && (

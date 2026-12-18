@@ -55,7 +55,7 @@ function useSwipe(onLeft: () => void, onRight: () => void) {
 }
 
 export function MessageRow({
-  m, account, allAccounts, active, selected, selecting, showAccount, onOpen, onToggleSelect, onSwipeLeft, onSwipeRight, onContext,
+  m, account, allAccounts, active, selected, selecting, showAccount, onOpen, onToggleSelect, onSwipeLeft, onSwipeRight, onContext, onDragStart,
 }: {
   m: MessageSummary;
   account?: Account;
@@ -69,6 +69,8 @@ export function MessageRow({
   onSwipeLeft: () => void;
   onSwipeRight: () => void;
   onContext: (x: number, y: number) => void;
+  /** Mouse/trackpad drag onto a folder. */
+  onDragStart?: (e: React.DragEvent) => void;
 }) {
   const { t, locale } = useT();
   const { dx, handlers, swiping } = useSwipe(onSwipeLeft, onSwipeRight);
@@ -88,6 +90,8 @@ export function MessageRow({
         role="button"
         tabIndex={-1}
         data-id={m.id}
+        draggable={!!onDragStart}
+        onDragStart={onDragStart}
         onClick={(e) => {
           if (swiping()) return;
           if (selecting || e.metaKey || e.ctrlKey || e.shiftKey) onToggleSelect(e.shiftKey);
