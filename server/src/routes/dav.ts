@@ -7,7 +7,7 @@ import type { AccountRow } from "../mail/credentials.js";
 import { readSecret } from "../mail/credentials.js";
 import * as dav from "../dav/sync.js";
 import { parseVCard, vcardPhoto } from "../dav/vcard.js";
-import { alarmMinutes, expand, parseEventObject } from "../dav/ical.js";
+import { alarmMinutes, expand, parseEventObject, parseTodoObject } from "../dav/ical.js";
 
 const area = z.enum(["private", "work"]);
 const labeled = z.object({ type: z.string().max(40).default(""), value: z.string().max(500) });
@@ -86,7 +86,7 @@ function publicSource(s: SourceView) {
       `SELECT c.*, CASE c.type WHEN 'contacts' THEN (SELECT count(*) FROM dav_contacts k WHERE k.collection_id = c.id) ELSE (SELECT count(*) FROM dav_events e WHERE e.collection_id = c.id) END AS n
        FROM dav_collections c WHERE c.source_id = ? ORDER BY c.type, c.position`,
       s.id,
-    ).map((c) => ({ id: c.id, type: c.type, name: c.name, color: c.color, enabled: !!c.enabled, readOnly: !!c.read_only, count: c.n })),
+    ).map((c) => ({ id: c.id, type: c.type, name: c.name, color: c.color, enabled: !!c.enabled, readOnly: !!c.read_only, count: c.n, components: c.components ? c.components.split(",") : [] })),
   };
 }
 
@@ -121,6 +121,55 @@ export function searchAddresses(userId: string, q: string, limit = 6) {
       if (r.name.toLowerCase().includes(q.toLowerCase()) || e.value.toLowerCase().includes(q.toLowerCase())) out.push({ address: e.value.toLowerCase(), name: r.name, vip: 0 });
     }
   return out;
+}
+
+
+/** Birthdays of contacts as all-day entries (a calendar of their own, not stored anywhere). */
+function birthdays(userId: string, from: number, to: number) {
+  const rows = all<{ id: number; name: string; birthday: string }>(
+    `SELECT k.id, k.name, k.birthday FROM dav_contacts k JOIN dav_collections c ON c.id = k.collection_id JOIN dav_sources s ON s.id = c.source_id
+     WHERE s.user_id = ? AND c.enabled = 1 AND s.contacts = 1 AND k.birthday != ''`,
+    userId,
+  );
+  const out: unknown[] = [];
+  const y0 = new Date(from).getUTCFullYear() - 1;
+  const y1 = new Date(to).getUTCFullYear() + 1;
+  for (const r of rows) {
+    const m = /^(\d{4}|-)-?(\d{2})-(\d{2})$/.exec(r.birthday.replace(/^--/, "-"));
+    if (!m) continue;
+    const born = m[1] === "-" ? null : Number(m[1]);
+    for (let y = y0; y <= y1; y++) {
+      let month = Number(m[2]) - 1;
+      let day = Number(m[3]);
+      if (month === 1 && day === 29 && new Date(Date.UTC(y, 1, 29)).getUTCMonth() !== 1) day = 28;
+      const start = Date.UTC(y, month, day);
+      if (start < from - 864e5 || start > to + 864e5 || (born && y < born)) continue;
+      const age = born ? y - born : null;
+      out.push({
+        id: -r.id, key: `b${r.id}-${y}`, collectionId: -1, color: "#db2777", summary: `${r.name}${age ? ` (${age})` : ""}`, location: "",
+        start, end: start + 864e5, allDay: true, recurring: false, rid: null, birthday: true, contactId: r.id,
+      });
+    }
+  }
+  return out;
+}
+
+const todoSchema = z.object({
+  summary: z.string().max(1000).optional(),
+  description: z.string().max(50000).optional(),
+  due: z.number().int().nullable().optional(),
+  dueAllDay: z.boolean().optional(),
+  priority: z.number().int().min(0).max(9).optional(),
+  done: z.boolean().optional(),
+  url: z.string().max(2000).optional(),
+});
+function myTodo(userId: string, id: number) {
+  const r = one<{ id: number; collection_id: number; data: string }>(
+    "SELECT t.id, t.collection_id, t.data FROM dav_todos t JOIN dav_collections c ON c.id = t.collection_id JOIN dav_sources s ON s.id = c.source_id WHERE t.id = ? AND s.user_id = ?",
+    id, userId,
+  );
+  if (!r) throw new HTTPException(404, { message: "not_found" });
+  return r;
 }
 
 export const davRoutes = new Hono<AppEnv>()
@@ -343,6 +392,7 @@ export const davRoutes = new Hono<AppEnv>()
       for (const o of expand(r.data, from - 864e5, to + 864e5))
         out.push({ id: r.id, key: `${r.id}:${o.rid}`, collectionId: r.collection_id, color: r.color, summary: o.summary, location: o.location, start: o.start, end: o.end, allDay: o.allDay, recurring: true, rid: o.rid });
     }
+    if (c.req.query("birthdays") === "1") out.push(...birthdays(user.id, from, to));
     return c.json(out);
   })
 
@@ -374,5 +424,57 @@ export const davRoutes = new Hono<AppEnv>()
   .delete("/events/:id", async (c) => {
     const r = myEvent(c.get("user").id, Number(c.req.param("id")));
     await dav.deleteEvent(r.id, c.req.query("rid") || undefined);
+    return c.json({ ok: true });
+  })
+
+  // ---- tasks ----------------------------------------------------------------
+  .get("/todos", (c) => {
+    const user = c.get("user");
+    const done = c.req.query("done") === "1";
+    const rows = all<{ id: number; collection_id: number; summary: string; due: number | null; due_all_day: number; done: number; done_at: number | null; priority: number; color: string; data: string }>(
+      `SELECT t.id, t.collection_id, t.summary, t.due, t.due_all_day, t.done, t.done_at, t.priority, c.color, t.data FROM dav_todos t
+       JOIN dav_collections c ON c.id = t.collection_id JOIN dav_sources s ON s.id = c.source_id
+       WHERE s.user_id = ? AND c.enabled = 1 AND s.calendars = 1 AND t.done = ?
+       ORDER BY ${done ? "t.done_at DESC" : "t.due IS NULL, t.due, CASE t.priority WHEN 0 THEN 10 ELSE t.priority END, t.id"} LIMIT ${done ? 200 : 2000}`,
+      user.id, done ? 1 : 0,
+    );
+    return c.json(
+      rows.map((r) => ({
+        id: r.id, collectionId: r.collection_id, color: r.color, summary: r.summary, due: r.due, dueAllDay: !!r.due_all_day, done: !!r.done, doneAt: r.done_at,
+        priority: r.priority, notes: !!parseTodoObject(r.data)?.description,
+      })),
+    );
+  })
+
+  .get("/todos/:id", (c) => {
+    const r = myTodo(c.get("user").id, Number(c.req.param("id")));
+    const t = parseTodoObject(r.data);
+    if (!t) throw new HTTPException(404, { message: "not_found" });
+    return c.json({ id: r.id, collectionId: r.collection_id, ...t });
+  })
+
+  .post("/todos", async (c) => {
+    const user = c.get("user");
+    const b = z.object({ collectionId: z.number().int(), todo: todoSchema }).parse(await c.req.json());
+    myCollection(user.id, b.collectionId);
+    const t = b.todo;
+    const id = await dav.createTodo(b.collectionId, {
+      summary: t.summary ?? "", description: t.description ?? "", due: t.due ?? null, dueAllDay: t.dueAllDay ?? true, priority: t.priority ?? 0, done: false, url: t.url,
+    });
+    return c.json({ id }, 201);
+  })
+
+  .put("/todos/:id", async (c) => {
+    const user = c.get("user");
+    const r = myTodo(user.id, Number(c.req.param("id")));
+    const b = z.object({ todo: todoSchema, collectionId: z.number().int().optional() }).parse(await c.req.json());
+    if (b.collectionId) myCollection(user.id, b.collectionId);
+    await dav.updateTodo(r.id, b.todo, b.collectionId);
+    return c.json({ ok: true });
+  })
+
+  .delete("/todos/:id", async (c) => {
+    const r = myTodo(c.get("user").id, Number(c.req.param("id")));
+    await dav.deleteTodo(r.id);
     return c.json({ ok: true });
   });

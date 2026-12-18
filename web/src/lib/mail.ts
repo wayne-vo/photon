@@ -127,6 +127,26 @@ export interface MessageBody {
   contact: { vip: boolean; blocked: boolean; images: boolean };
   mailer: string | null;
   warnings: { kind: "name_address" | "brand" | "reply_to" | "links"; detail: string }[];
+  invite: Invite | null;
+}
+
+/** A calendar invitation in a mail (iTIP). */
+export interface Invite {
+  method: string;
+  uid: string;
+  summary: string;
+  location: string;
+  description: string;
+  start: number;
+  end: number;
+  allDay: boolean;
+  recurring: boolean;
+  organizer: { email: string; name: string } | null;
+  attendees: { email: string; name: string; status: string }[];
+  myStatus: string;
+  iAmOrganizer: boolean;
+  savedEventId: number | null;
+  savedCollectionId: number | null;
 }
 
 export type Action = "seen" | "unseen" | "flag" | "unflag" | "archive" | "delete" | "purge" | "spam" | "notSpam" | "inbox" | "move" | "mute" | "unmute";

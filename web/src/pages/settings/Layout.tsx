@@ -72,6 +72,20 @@ function Nav({ mobile }: { mobile?: boolean }) {
 }
 
 /** /settings on phones: the "Mehr" menu. On larger screens it jumps to the first section. */
+/** Apps that have no tab of their own on phones. */
+function PhoneApps() {
+  const { t } = useT();
+  return (
+    <div className="overflow-hidden rounded-3xl border border-line bg-surface shadow-card">
+      <NavLink to="/contacts" className="flex h-14 items-center gap-3 px-4">
+        <span className="inline-flex size-7 items-center justify-center rounded-lg bg-[#0d9488] text-white"><BookUser className="size-4" strokeWidth={2.2} /></span>
+        <span className="flex-1 text-[15px] font-semibold">{t("nav.contacts")}</span>
+        <ChevronRight className="size-4 text-subtle" />
+      </NavLink>
+    </div>
+  );
+}
+
 export function SettingsIndex() {
   const { t } = useT();
   const { user } = useMe();
@@ -95,6 +109,7 @@ export function SettingsIndex() {
         </div>
         <ChevronRight className="size-4 shrink-0 text-subtle" />
       </NavLink>
+      <PhoneApps />
       <Nav mobile />
       <button
         onClick={logout}

@@ -7,7 +7,9 @@ import { decrypt, encrypt } from "../crypto.js";
 import { all, now, one, run, tx } from "../db.js";
 import { readSecret, type AccountRow } from "../mail/credentials.js";
 import { parseVCard, sortKey, writeVCard, type ContactFields } from "./vcard.js";
-import { excludeOccurrence, newEventObject, parseEventObject, updateEventObject, type EventInput } from "./ical.js";
+import {
+  excludeOccurrence, newEventObject, newTodoObject, parseEventObject, parseTodoObject, updateEventObject, updateTodoObject, type EventInput, type TodoInput,
+} from "./ical.js";
 
 export type SourceKind = "nextcloud" | "icloud" | "dav";
 
@@ -48,6 +50,9 @@ export class DavError extends Error {
     super(detail ?? code);
   }
 }
+
+/** tsdav asks for VEVENT only by default; events and tasks are wanted. */
+const ALL_OBJECTS = [{ "comp-filter": { _attributes: { name: "VCALENDAR" } } }];
 
 export const ICLOUD = { carddav: "https://contacts.icloud.com", caldav: "https://caldav.icloud.com" };
 
@@ -194,8 +199,9 @@ async function doSync(id: number, force: boolean) {
     }
     if (s.calendars && s.caldav_url) {
       const cl = await client(s, s.caldav_url, "caldav");
-      const cals = (await cl.fetchCalendars()).filter((c) => !c.components?.length || c.components.includes("VEVENT"));
-      dirty = (await syncCollections(s, "calendar", cals, force, async (c, cal) => storeEvents(c.id, await cl.fetchCalendarObjects({ calendar: cal }), true))) || dirty;
+      // Calendars and task lists (VTODO) alike.
+      const cals = (await cl.fetchCalendars()).filter((c) => !c.components?.length || c.components.includes("VEVENT") || c.components.includes("VTODO"));
+      dirty = (await syncCollections(s, "calendar", cals, force, async (c, cal) => storeEvents(c.id, await cl.fetchCalendarObjects({ calendar: cal, filters: ALL_OBJECTS }), true))) || dirty;
     }
     run("UPDATE dav_sources SET state = 'ready', error = '', synced_at = ? WHERE id = ?", now(), id);
     if (dirty || s.state !== "ready") changed(s.user_id);
@@ -229,7 +235,8 @@ async function syncCollections<C extends DAVAddressBook | DAVCalendar>(
       const readOnly = system || /contact_birthdays/.test(r.url);
       run(
         `INSERT INTO dav_collections (source_id, type, url, name, color, enabled, read_only, components, position) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        s.id, type, r.url, nm, color || PALETTE[(s.id + pos) % PALETTE.length], system ? 0 : 1, readOnly ? 1 : 0,
+        // Nextcloud's own birthday calendar: Photon shows birthdays from the contacts itself.
+        s.id, type, r.url, nm, color || PALETTE[(s.id + pos) % PALETTE.length], system || /contact_birthdays/.test(r.url) ? 0 : 1, readOnly ? 1 : 0,
         ((r as DAVCalendar).components ?? []).join(","), pos,
       );
       c = one<CollectionRow>("SELECT * FROM dav_collections WHERE source_id = ? AND url = ?", s.id, r.url)!;
@@ -266,11 +273,26 @@ function storeContacts(collectionId: number, objects: { url: string; etag?: stri
   });
 }
 
+/** Calendar objects: events go to dav_events, tasks to dav_todos. */
 function storeEvents(collectionId: number, objects: { url: string; etag?: string; data?: string }[], replace: boolean) {
   tx(() => {
-    if (replace) run("DELETE FROM dav_events WHERE collection_id = ?", collectionId);
+    if (replace) {
+      run("DELETE FROM dav_events WHERE collection_id = ?", collectionId);
+      run("DELETE FROM dav_todos WHERE collection_id = ?", collectionId);
+    }
     for (const o of objects) {
       if (!o.data) continue;
+      if (/BEGIN:VTODO/i.test(o.data) && !/BEGIN:VEVENT/i.test(o.data)) {
+        const t = parseTodoObject(o.data);
+        if (!t) continue;
+        run(
+          `INSERT INTO dav_todos (collection_id, href, etag, uid, data, summary, due, due_all_day, done, done_at, priority) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT (collection_id, href) DO UPDATE SET etag = excluded.etag, uid = excluded.uid, data = excluded.data, summary = excluded.summary, due = excluded.due,
+           due_all_day = excluded.due_all_day, done = excluded.done, done_at = excluded.done_at, priority = excluded.priority`,
+          collectionId, o.url, o.etag ?? "", t.uid, o.data, t.summary, t.due, t.dueAllDay ? 1 : 0, t.done ? 1 : 0, t.doneAt, t.priority,
+        );
+        continue;
+      }
       const e = parseEventObject(o.data);
       if (!e) continue;
       run(
@@ -364,7 +386,7 @@ export async function moveContact(id: number, toCollection: number) {
 }
 
 async function refreshEvent(cl: Client, c: CollectionRow, href: string) {
-  storeEvents(c.id, await cl.fetchCalendarObjects({ calendar: { url: c.url } as DAVCalendar, objectUrls: [href] }), false);
+  storeEvents(c.id, await cl.fetchCalendarObjects({ calendar: { url: c.url } as DAVCalendar, objectUrls: [href], filters: ALL_OBJECTS }), false);
 }
 
 export async function createEvent(collectionId: number, i: EventInput) {
@@ -430,6 +452,93 @@ export async function deleteEvent(id: number, rid?: string) {
       if (res.status !== 404) await check(res);
       run("DELETE FROM dav_events WHERE id = ?", id);
     }
+  } catch (e) {
+    throw davFail(e);
+  } finally {
+    changed(s.user_id);
+  }
+}
+
+/** Stores a ready calendar object (an accepted invitation): replaces the one with the same UID in that calendar, else creates it. */
+export async function putRawEvent(collectionId: number, uid: string, ics: string) {
+  const { c, s } = sourceOf(collectionId);
+  const cl = await client(s, s.caldav_url, "caldav");
+  const existing = one<{ href: string; etag: string }>("SELECT href, etag FROM dav_events WHERE collection_id = ? AND uid = ?", c.id, uid);
+  try {
+    if (existing) {
+      await check(await cl.updateCalendarObject({ calendarObject: { url: existing.href, etag: existing.etag, data: ics } }));
+      await refreshEvent(cl, c, existing.href);
+    } else {
+      const filename = `${uid.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 120) || newUid()}.ics`;
+      await check(await cl.createCalendarObject({ calendar: { url: c.url } as DAVCalendar, iCalString: ics, filename }));
+      await refreshEvent(cl, c, new URL(filename, c.url.endsWith("/") ? c.url : `${c.url}/`).toString());
+    }
+  } catch (e) {
+    clients.delete(`${s.id}:caldav`);
+    throw davFail(e);
+  } finally {
+    changed(s.user_id);
+  }
+}
+
+// ---- tasks ------------------------------------------------------------------------------------
+
+export async function createTodo(collectionId: number, i: TodoInput) {
+  const { c, s } = sourceOf(collectionId);
+  const cl = await client(s, s.caldav_url, "caldav");
+  const uid = newUid();
+  const filename = `${uid}.ics`;
+  try {
+    await check(await cl.createCalendarObject({ calendar: { url: c.url } as DAVCalendar, iCalString: newTodoObject(uid, i), filename }));
+    await refreshEvent(cl, c, new URL(filename, c.url.endsWith("/") ? c.url : `${c.url}/`).toString());
+    return one<{ id: number }>("SELECT id FROM dav_todos WHERE collection_id = ? AND uid = ?", c.id, uid)?.id ?? 0;
+  } catch (e) {
+    clients.delete(`${s.id}:caldav`);
+    throw davFail(e);
+  } finally {
+    changed(s.user_id);
+  }
+}
+
+export async function updateTodo(id: number, i: Partial<TodoInput>, toCollection?: number) {
+  const row = one<{ collection_id: number; href: string; etag: string; data: string }>("SELECT collection_id, href, etag, data FROM dav_todos WHERE id = ?", id);
+  if (!row) throw new DavError("not_found", 404);
+  const data = updateTodoObject(row.data, i);
+  if (toCollection && toCollection !== row.collection_id) {
+    const { c, s } = sourceOf(toCollection);
+    const cl = await client(s, s.caldav_url, "caldav");
+    const filename = `${newUid()}.ics`;
+    try {
+      await check(await cl.createCalendarObject({ calendar: { url: c.url } as DAVCalendar, iCalString: data, filename }));
+      await refreshEvent(cl, c, new URL(filename, c.url.endsWith("/") ? c.url : `${c.url}/`).toString());
+    } catch (e) {
+      throw davFail(e);
+    }
+    await deleteTodo(id);
+    return;
+  }
+  const { c, s } = sourceOf(row.collection_id);
+  const cl = await client(s, s.caldav_url, "caldav");
+  try {
+    await check(await cl.updateCalendarObject({ calendarObject: { url: row.href, etag: row.etag, data } }));
+    await refreshEvent(cl, c, row.href);
+  } catch (e) {
+    clients.delete(`${s.id}:caldav`);
+    throw davFail(e);
+  } finally {
+    changed(s.user_id);
+  }
+}
+
+export async function deleteTodo(id: number) {
+  const row = one<{ collection_id: number; href: string; etag: string }>("SELECT collection_id, href, etag FROM dav_todos WHERE id = ?", id);
+  if (!row) throw new DavError("not_found", 404);
+  const { s } = sourceOf(row.collection_id);
+  const cl = await client(s, s.caldav_url, "caldav");
+  try {
+    const res = await cl.deleteCalendarObject({ calendarObject: { url: row.href, etag: row.etag } });
+    if (res.status !== 404) await check(res);
+    run("DELETE FROM dav_todos WHERE id = ?", id);
   } catch (e) {
     throw davFail(e);
   } finally {

@@ -39,6 +39,8 @@ export interface Outgoing {
   /** Remind me in n days if nobody answers. */
   followUpDays?: number;
   msgid?: string;
+  /** An iCalendar answer (invitation reply) sent as text/calendar alternative. */
+  icalEvent?: { method: string; content: string };
 }
 
 export function setup() {
@@ -151,6 +153,7 @@ async function compose(userId: string, d: Outgoing, a: AccountRow): Promise<Mail
       return `${pre}cid:${cid}${post}`;
     });
   }
+  if (d.icalEvent) m.icalEvent = { method: d.icalEvent.method, content: d.icalEvent.content, filename: "invite.ics" };
   if (d.replyToMsgid) {
     m.inReplyTo = d.replyToMsgid;
     m.references = [...((d.refs || "").match(/<[^>]+>/g) || []), d.replyToMsgid].slice(-20).join(" ");

@@ -12,6 +12,8 @@ export interface Collection {
   enabled: boolean;
   readOnly: boolean;
   count: number;
+  /** VEVENT, VTODO … (empty = not announced: treated as a calendar). */
+  components: string[];
 }
 export interface Source {
   id: number;
@@ -91,6 +93,9 @@ export interface Occurrence {
   allDay: boolean;
   recurring: boolean;
   rid: string | null;
+  /** A contact's birthday (generated, read-only). */
+  birthday?: boolean;
+  contactId?: number;
 }
 export interface EventDetail {
   id: number;
@@ -126,13 +131,17 @@ export function useDavSources() {
   return useQuery({ queryKey: ["dav", "sources"], queryFn: () => api<{ sources: Source[]; icloud: IcloudOffer[] }>("/dav/sources"), staleTime: 30_000 });
 }
 
-/** Writable collections of a type, for "save in …" pickers. */
-export function useCollections(type: Collection["type"]) {
+export const isEventCalendar = (c: Collection) => c.type === "calendar" && (!c.components.length || c.components.includes("VEVENT"));
+export const isTaskList = (c: Collection) => c.type === "calendar" && c.components.includes("VTODO");
+
+/** Collections of a kind (calendar, task list, address book), with the writable ones for "save in …" pickers. */
+export function useCollections(type: Collection["type"] | "tasks") {
   const s = useDavSources();
   const area = useArea();
+  const fits = (c: Collection) => (type === "contacts" ? c.type === "contacts" : type === "tasks" ? isTaskList(c) : isEventCalendar(c));
   const list = (s.data?.sources ?? [])
     .filter((x) => (type === "contacts" ? x.contacts : x.calendars) && (area === "all" || x.area === area))
-    .flatMap((x) => x.collections.filter((c) => c.type === type && c.enabled).map((c) => ({ ...c, source: x })));
+    .flatMap((x) => x.collections.filter((c) => fits(c) && c.enabled).map((c) => ({ ...c, source: x })));
   return { ...s, list, writable: list.filter((c) => !c.readOnly) };
 }
 
@@ -157,11 +166,11 @@ export function useContactByAddress(address: string | null) {
   });
 }
 
-export function useEvents(from: number, to: number) {
+export function useEvents(from: number, to: number, birthdays = true) {
   const area = useArea();
   return useQuery({
-    queryKey: ["dav", "events", area, from, to],
-    queryFn: () => api<Occurrence[]>(`/dav/events?from=${from}&to=${to}&area=${area}`),
+    queryKey: ["dav", "events", area, from, to, birthdays],
+    queryFn: () => api<Occurrence[]>(`/dav/events?from=${from}&to=${to}&area=${area}${birthdays ? "&birthdays=1" : ""}`),
     staleTime: 30_000,
     placeholderData: (p) => p,
   });
@@ -216,3 +225,48 @@ export const startOfMonth = (t: number) => {
   return new Date(d.getFullYear(), d.getMonth(), 1).getTime();
 };
 export const sameDay = (a: number, b: number) => new Date(a).toDateString() === new Date(b).toDateString();
+
+// ---- tasks ------------------------------------------------------------------------------------
+
+export interface Todo {
+  id: number;
+  collectionId: number;
+  color: string;
+  summary: string;
+  due: number | null;
+  dueAllDay: boolean;
+  done: boolean;
+  doneAt: number | null;
+  priority: number;
+  notes: boolean;
+}
+export interface TodoDetail {
+  id: number;
+  collectionId: number;
+  uid: string;
+  summary: string;
+  description: string;
+  due: number | null;
+  dueAllDay: boolean;
+  done: boolean;
+  doneAt: number | null;
+  priority: number;
+  url: string;
+}
+export interface TodoInput {
+  summary?: string;
+  description?: string;
+  due?: number | null;
+  dueAllDay?: boolean;
+  priority?: number;
+  done?: boolean;
+  url?: string;
+}
+export function useTodos(done = false) {
+  return useQuery({ queryKey: ["dav", "todos", done], queryFn: () => api<Todo[]>(`/dav/todos${done ? "?done=1" : ""}`), staleTime: 30_000 });
+}
+export function useTodo(id: number | null) {
+  return useQuery({ queryKey: ["dav", "todo", id], queryFn: () => api<TodoDetail>(`/dav/todos/${id}`), enabled: !!id });
+}
+/** Due date as local time (all-day ones by their date). */
+export const todoDue = (t: { due: number | null; dueAllDay: boolean }) => (t.due === null ? null : t.dueAllDay ? allDayToLocal(t.due) : t.due);

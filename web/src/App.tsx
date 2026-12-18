@@ -15,6 +15,8 @@ const MailboxesPage = lazy(() => import("@/pages/settings/Mailboxes").then((m) =
 const MailPrefsPage = lazy(() => import("@/pages/settings/MailPrefs").then((m) => ({ default: m.MailPrefsPage })));
 const ContactsPage = lazy(() => import("@/pages/contacts/ContactsPage").then((m) => ({ default: m.ContactsPage })));
 const CalendarPage = lazy(() => import("@/pages/calendar/CalendarPage").then((m) => ({ default: m.CalendarPage })));
+const TasksPage = lazy(() => import("@/pages/tasks/TasksPage").then((m) => ({ default: m.TasksPage })));
+const TodayPage = lazy(() => import("@/pages/today/TodayPage").then((m) => ({ default: m.TodayPage })));
 const RulesPage = lazy(() => import("@/pages/settings/Rules").then((m) => ({ default: m.RulesPage })));
 const DavPage = lazy(() => import("@/pages/settings/Dav").then((m) => ({ default: m.DavPage })));
 const UsersPage = lazy(() => import("@/pages/settings/Admin").then((m) => ({ default: m.UsersPage })));
@@ -64,6 +66,8 @@ export function App() {
             <Route path="contacts" element={<ContactsPage />} />
             <Route path="contacts/:id" element={<ContactsPage />} />
             <Route path="calendar" element={<CalendarPage />} />
+            <Route path="tasks" element={<TasksPage />} />
+            <Route path="today" element={<TodayPage />} />
             <Route path="settings" element={<SettingsLayout />}>
               <Route index element={<SettingsIndex />} />
               <Route path="profile" element={<ProfilePage />} />

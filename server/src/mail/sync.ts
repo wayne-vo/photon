@@ -360,7 +360,10 @@ interface TextPart {
   charset?: string;
 }
 
-export function parts(node: MessageStructureObject | undefined, out = { text: null as TextPart | null, html: null as TextPart | null, attachments: [] as Part[], inline: [] as Part[] }) {
+export function parts(
+  node: MessageStructureObject | undefined,
+  out = { text: null as TextPart | null, html: null as TextPart | null, calendar: null as TextPart | null, attachments: [] as Part[], inline: [] as Part[] },
+) {
   if (!node) return out;
   if (node.childNodes?.length) {
     for (const k of node.childNodes) parts(k, out);
@@ -376,6 +379,7 @@ export function parts(node: MessageStructureObject | undefined, out = { text: nu
     else out.attachments.push(e);
   } else if (type === "text/plain" && !out.text) out.text = { part, encoding: node.encoding, charset: node.parameters?.charset };
   else if (type === "text/html" && !out.html) out.html = { part, encoding: node.encoding, charset: node.parameters?.charset };
+  else if (type === "text/calendar" && !out.calendar) out.calendar = { part, encoding: node.encoding, charset: node.parameters?.charset };
   return out;
 }
 

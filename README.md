@@ -15,6 +15,10 @@ Mails stay with your providers (IMAP). Photon keeps headers, previews and opened
 - **Contacts and calendars:** CardDAV/CalDAV with Nextcloud, iCloud (contacts and calendars switch on separately per iCloud
   mailbox, using its app password) and any other DAV server. Month, week and list views, repeating events, reminders;
   contacts editable without losing fields other apps stored; address book entries suggested when writing.
+- **Tasks, invitations, today:** CalDAV task lists (e.g. Nextcloud Tasks), invitations in mails answered straight into the
+  calendar (with a reply to the organizer), mail → event/task, birthdays from the contacts, a "Today" overview as optional start page.
+- **Rules, signatures, safety:** server-side mail rules, signatures per sender address with pictures, drag & drop onto folders,
+  forgotten-attachment check, phishing hints (misleading links, faked company names).
 - **Right click everywhere:** sidebar, lists, mails, people, attachments, contacts and events have context menus (long press on touch).
 - **Senders and aliases:** several sender addresses per mailbox (e.g. iCloud+ custom domains) with a default; replies go out
   from the address the mail was sent to.

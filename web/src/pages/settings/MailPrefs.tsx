@@ -167,10 +167,14 @@ export function MailPrefsPage() {
   const [images, setImages] = usePref<"always" | "ask">("mailImages", "always");
   const [undo, setUndo] = usePref<number>("mail.undoSeconds", 10);
   const [follow, setFollow] = usePref<number>("mail.followUpDays", 3);
+  const [start, setStart] = usePref<"mail" | "today">("startPage", "mail");
   return (
     <div className="space-y-8">
       <PageHeader title={t("settings.mail")} subtitle={t("mailprefs.intro")} />
       <Card className="divide-y divide-line">
+        <Row title={t("mailprefs.startPage")} hint={t("mailprefs.startPageHint")}>
+          <Segmented value={start} onChange={setStart} options={[{ value: "mail", label: t("nav.mail") }, { value: "today", label: t("nav.today") }]} />
+        </Row>
         <Row title={t("mailprefs.threads")} hint={t("mailprefs.threadsHint")}>
           <Toggle checked={threads} onChange={setThreads} />
         </Row>

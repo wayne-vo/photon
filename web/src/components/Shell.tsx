@@ -1,7 +1,9 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { BookUser, CalendarDays, Inbox, LogOut, MoreHorizontal, Settings, WifiOff } from "lucide-react";
+import { BookUser, CalendarDays, Inbox, ListTodo, LogOut, MoreHorizontal, Settings, Sun, WifiOff } from "lucide-react";
+import { closeDialog, useDialog } from "@/lib/dialogs";
+import { usePref } from "@/lib/prefs";
 import { api, useMe } from "@/lib/api";
 import { useT, type MessageKey } from "@/lib/i18n";
 import { useMailEvents, useOverview } from "@/lib/mail";
@@ -16,11 +18,32 @@ import type { ContactSummary } from "@/lib/dav";
 import { cn } from "./ui";
 import { ErrorBoundary } from "./ErrorBoundary";
 
-const mainNav: { to: string; key: MessageKey; icon: typeof Inbox; end?: boolean }[] = [
-  { to: "/", key: "nav.mail", icon: Inbox, end: true },
-  { to: "/calendar", key: "nav.calendar", icon: CalendarDays },
+const mainNav: { to: string; key: MessageKey; icon: typeof Inbox; end?: boolean; phone?: boolean }[] = [
+  { to: "/today", key: "nav.today", icon: Sun, phone: true },
+  { to: "/", key: "nav.mail", icon: Inbox, end: true, phone: true },
+  { to: "/calendar", key: "nav.calendar", icon: CalendarDays, phone: true },
+  { to: "/tasks", key: "nav.tasks", icon: ListTodo, phone: true },
+  // On phones the contacts sit under "Mehr" (five tabs at most).
   { to: "/contacts", key: "nav.contacts", icon: BookUser },
 ];
+
+const EventDialog = lazy(() => import("@/pages/calendar/EventDialog").then((m) => ({ default: m.EventDialog })));
+const TaskDialog = lazy(() => import("@/pages/tasks/TaskDialog").then((m) => ({ default: m.TaskDialog })));
+
+/** Dialogs any page can open: new event / task (e.g. from a mail). */
+function DialogHost() {
+  const d = useDialog();
+  if (!d) return null;
+  return (
+    <Suspense fallback={null}>
+      {d.kind === "event" ? (
+        <EventDialog key={JSON.stringify(d.target).slice(0, 80)} target={d.target} onClose={closeDialog} />
+      ) : (
+        <TaskDialog key={JSON.stringify(d.target).slice(0, 80)} target={d.target} onClose={closeDialog} />
+      )}
+    </Suspense>
+  );
+}
 
 export function Logo({ className }: { className?: string }) {
   return <img src="/icons/favicon.svg" alt="" className={cn("size-8 rounded-[10px]", className)} />;
@@ -144,7 +167,7 @@ function TabBar() {
   const { pathname } = useLocation();
   const inMail = pathname === "/" || pathname.startsWith("/m/");
   const items = [
-    ...mainNav,
+    ...mainNav.filter((n) => n.phone),
     { to: "/settings", key: "nav.more" as MessageKey, icon: MoreHorizontal, end: false },
   ];
   return (
@@ -201,6 +224,18 @@ export function Shell() {
   useMailEvents();
   const navigate = useNavigate();
   const { t } = useT();
+  // Start page "Heute" (setting): once per app start, only when opening the plain address.
+  const [startPage, , prefsReady] = usePref<"mail" | "today">("startPage", "mail");
+  useEffect(() => {
+    if (!prefsReady) return;
+    try {
+      if (sessionStorage.getItem("photon.started")) return;
+      sessionStorage.setItem("photon.started", "1");
+    } catch {
+      /* ignore */
+    }
+    if (startPage === "today" && window.location.pathname === "/") navigate("/today", { replace: true });
+  }, [prefsReady, startPage, navigate]);
   // Right click on a person in a mail: open the contact, or start a new one with name and address filled in.
   useEffect(() => {
     setPersonExtras((p) => [
@@ -236,7 +271,7 @@ export function Shell() {
     void (unread ? n.setAppBadge?.(unread) : n.clearAppBadge?.())?.catch(() => undefined);
   }, [unread]);
   // Full-height pages (own scrolling panes): mail, contacts, calendar.
-  const mail = pathname === "/" || pathname.startsWith("/m/") || pathname === "/mailboxes" || pathname.startsWith("/contacts") || pathname.startsWith("/calendar");
+  const mail = pathname === "/" || pathname.startsWith("/m/") || pathname === "/mailboxes" || pathname.startsWith("/contacts") || pathname.startsWith("/calendar") || pathname.startsWith("/tasks");
   return (
     <div className="min-h-dvh">
       <Sidebar />
@@ -259,6 +294,7 @@ export function Shell() {
       <Composer />
       <Toaster />
       <MenuHost />
+      <DialogHost />
       <PromptHost />
     </div>
   );
