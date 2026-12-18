@@ -44,6 +44,7 @@ Intersphere (wayne-vo/intersphere); the mail ideas come from Stephan Baartz's "P
   - Claude in the UI: `lib/ai.ts`, `components/ai/*` (summary card, composer bar, tidy-up dialog), `pages/claude` (assistant),
     `pages/settings/Claude.tsx`. New features: think about what Claude could add, and give it a right-click entry where it fits.
   - Pages are lazy-loaded in `App.tsx`. Errors inside a page must never blank the whole app: pages render inside `ErrorBoundary` (Shell). Stale lazy chunks after an update trigger one automatic reload.
+  - Outside links: `lib/links.ts`. On iPhone/iPad the user can pick a browser (per device, localStorage) – links leaving Photon are rewritten to that browser's URL scheme (`brave://open-url?url=`, `x-safari-https://`, …). A global click handler (main.tsx) and the mail iframe use it; open outside URLs from code with `openExternal()`, not `window.open`.
   - iOS: keep `apple-mobile-web-app-status-bar-style` = `default` and the opaque `#status-strip` (see index.css) – it stops the iOS 26/27 blur over the top of installed web apps.
 
 ## Fixed keys

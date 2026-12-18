@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { openExternal } from "@/lib/links";
 import { Link, useNavigate } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Archive, BookOpen, ChevronLeft, Filter, MailOpen, MailX, Newspaper, Search, Trash2, X } from "lucide-react";
@@ -49,7 +50,7 @@ export function NewslettersPage() {
         const ok = r.results?.filter((x) => x.ok).length ?? 0;
         const pages = r.results?.filter((x) => !x.ok && x.url) ?? [];
         // Lists without one-click: their page opens (one, browsers block more).
-        if (pages[0]?.url) window.open(pages[0].url, "_blank", "noopener");
+        if (pages[0]?.url) openExternal(pages[0].url);
         toast({ text: t("news.unsubDone", { ok, manual: pages.length }), ms: 6000 });
       } else toast({ text: t("news.done", { n: r.count ?? 0 }) });
       setSel(new Set());

@@ -4,6 +4,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { queryClient } from "@/lib/api";
 import { App } from "./App";
 import { reloadForNewVersion } from "@/components/ErrorBoundary";
+import { handleLinkClicks } from "@/lib/links";
 import "./index.css";
 
 // Vite reports chunks that vanished after an update; load the new version instead of failing.
@@ -22,6 +23,9 @@ document.addEventListener(
   },
   { passive: false },
 );
+
+// Links that leave Photon open in the browser chosen in Mail settings (iPhone/iPad).
+handleLinkClicks(document);
 
 // Offline shell: the app opens without network and shows the last loaded lists (public/sw.js).
 if (import.meta.env.PROD && "serviceWorker" in navigator) {
