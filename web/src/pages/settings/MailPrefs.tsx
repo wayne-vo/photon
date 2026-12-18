@@ -4,6 +4,7 @@ import { Bell, FileText, Pencil, Plus, Trash2 } from "lucide-react";
 import { api } from "@/lib/api";
 import { errorMessage, useT } from "@/lib/i18n";
 import { usePref } from "@/lib/prefs";
+import { isIOS, LINK_BROWSERS, useLinkBrowser } from "@/lib/links";
 import { currentSubscription, disablePush, enablePush, needsHomeScreen, pushSupported } from "@/lib/push";
 import { toast } from "@/components/Toast";
 import { Button, Card, Field, Input, Modal, Notice, PageHeader, Section, Segmented, Toggle } from "@/components/ui";
@@ -200,6 +201,7 @@ export function MailPrefsPage() {
     </select>
   );
   const [senderImages, setSenderImages] = usePref<boolean>("mail.senderImages", true);
+  const [linkBrowser, setLinkBrowser] = useLinkBrowser();
   return (
     <div className="space-y-8">
       <PageHeader title={t("settings.mail")} subtitle={t("mailprefs.intro")} />
@@ -247,6 +249,25 @@ export function MailPrefsPage() {
           <Row title={t("mailprefs.swipeRight")}>{swipeSelect(swipeRight, setSwipeRight)}</Row>
         </Card>
       </Section>
+      {isIOS() && (
+        <Section title={t("mailprefs.links")} description={t("mailprefs.linksIntro")}>
+          <Card className="divide-y divide-line">
+            <Row title={t("mailprefs.linksBrowser")} hint={t("mailprefs.linksHint")}>
+              <select
+                value={linkBrowser}
+                onChange={(e) => setLinkBrowser(e.target.value as typeof linkBrowser)}
+                className="h-9 max-w-[11rem] rounded-xl border border-line bg-surface-2 px-2.5 text-[14px] font-semibold outline-none focus:border-accent"
+              >
+                {LINK_BROWSERS.map((k) => (
+                  <option key={k} value={k}>
+                    {t(`mailprefs.links.${k}`)}
+                  </option>
+                ))}
+              </select>
+            </Row>
+          </Card>
+        </Section>
+      )}
       <Notifications />
       <Templates />
     </div>

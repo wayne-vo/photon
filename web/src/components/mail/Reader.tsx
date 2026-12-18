@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { openExternal } from "@/lib/links";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   Archive, BellOff, Bell, ChevronLeft, ChevronDown, ChevronUp, Code2, CornerUpLeft, CornerUpRight, Download, Eye, FileText, FolderInput, Image as ImageIcon,
@@ -595,7 +596,7 @@ export function Reader({
             onClick: async () => {
               try {
                 const r = await api<{ ok: boolean; url?: string }>(`/mail/messages/${clicked.id}/unsubscribe`, { method: "POST" });
-                if (r.url) window.open(r.url, "_blank", "noopener");
+                if (r.url) openExternal(r.url);
                 toast({ text: r.ok ? t("mail.done.unsubscribed") : t("mail.unsubscribeOpened") });
               } catch (e) {
                 toast({ text: errorMessage(t, e), tone: "danger" });

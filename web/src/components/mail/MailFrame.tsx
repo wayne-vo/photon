@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { openCompose } from "@/lib/compose";
+import { handleLinkClicks } from "@/lib/links";
 
 /**
  * An HTML mail in an iframe: no scripts (sandbox without allow-scripts + CSP), links open outside.
@@ -56,6 +57,8 @@ ${darken ? "html{filter:invert(1) hue-rotate(180deg);background:#fff;} img,video
           /* malformed link */
         }
       });
+      // Web links go to the browser chosen in Mail settings (iPhone/iPad).
+      if (d) handleLinkClicks(d);
       // Pictures change the height while they arrive.
       d?.querySelectorAll("img").forEach((img) => img.addEventListener("load", measure));
     };
