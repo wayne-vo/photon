@@ -1,0 +1,39 @@
+name: Bug report
+description: Something doesn't work as expected
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, what happened instead?
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Photon version
+      description: Settings → About, or the image tag you run
+      placeholder: 0.1.0
+  - type: dropdown
+    id: device
+    attributes:
+      label: Where
+      multiple: true
+      options:
+        - Computer (browser)
+        - iPhone (home screen app)
+        - iPhone (Safari)
+        - iPad
+        - Android
+  - type: input
+    id: provider
+    attributes:
+      label: Mail provider / service involved
+      placeholder: e.g. iCloud, Outlook, Nextcloud, Paperless-ngx
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: "`docker logs photon --tail 100` – remove addresses and other personal data first."
+      render: text

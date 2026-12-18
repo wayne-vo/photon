@@ -1,82 +1,165 @@
+<div align="center">
+
+<img src="web/public/icons/favicon.svg" width="96" alt="Photon logo" />
+
 # Photon
 
-A self-hosted mail client as a web app. Several users, each with their own mailboxes (iCloud, Gmail,
-Outlook / Microsoft 365 and any IMAP/SMTP mailbox) in one interface – three columns on a computer or iPad,
-an app on the iPhone home screen.
+**A self-hosted mail client for the whole household – fast, private, and with Claude built in.**
 
-Mails stay with your providers (IMAP). Photon keeps headers, previews and opened messages cached.
+All your mailboxes in one place: three columns on the computer and iPad, an app on the iPhone home screen.
+
+[![Release](https://img.shields.io/github/v/release/wayne-vo/photon?color=2563eb&label=release)](https://github.com/wayne-vo/photon/releases)
+[![Build](https://github.com/wayne-vo/photon/actions/workflows/docker.yml/badge.svg)](https://github.com/wayne-vo/photon/actions/workflows/docker.yml)
+[![Image](https://img.shields.io/badge/ghcr.io-wayne--vo%2Fphoton-0ea5e9?logo=docker&logoColor=white)](https://github.com/wayne-vo/photon/pkgs/container/photon)
+[![License: MIT](https://img.shields.io/badge/license-MIT-64748b)](LICENSE)
+
+<img src="docs/screenshots/desktop-light.jpg" alt="Photon on the desktop: mailboxes, unified inbox and a mail with Claude's summary" />
+
+</div>
+
+---
+
+## Why Photon?
+
+- **One app for every mailbox.** iCloud (with aliases and custom domains), Gmail, Outlook / Microsoft 365, any IMAP/SMTP account – and throwaway addresses.
+- **Yours.** One Docker container on your own server. Mails stay with your providers; Photon only caches what you read.
+- **For several people.** Every user signs in with their own password, two-factor code or passkey (Face ID / Touch ID) and only sees their own mailboxes.
+- **Feels like an app.** Install it on the iPhone or iPad home screen: swipe gestures, push notifications, offline writing, dark mode.
+- **Claude, if you want it.** Summaries, reply ideas, writing help, tidy-up proposals and an assistant that knows your mail – and never changes anything without asking.
+
+## Screenshots
+
+<table>
+  <tr>
+    <td width="68%"><img src="docs/screenshots/desktop-dark.jpg" alt="Dark mode with an invoice and its PDF attachment" /></td>
+    <td width="32%"><img src="docs/screenshots/phone-list.jpg" alt="Inbox on the iPhone" /></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/claude-paperless.jpg" alt="Claude proposes PDFs to file in Paperless-ngx" /></td>
+    <td><img src="docs/screenshots/phone-reader.jpg" alt="Reading a mail on the iPhone" /></td>
+  </tr>
+</table>
 
 ## Features
 
-- **Users:** several accounts on one server, sign-in with password, two-factor codes and passkeys (Face ID / Touch ID).
-- **Mailboxes:** iCloud, Gmail, Outlook / Microsoft 365 (sign-in with Microsoft, no password stored) and any IMAP/SMTP
-  mailbox. Type the address, Photon finds the servers (known providers, MX records of own domains, Thunderbird directory).
-  Disposable addresses (receive only) via mail.tm.
-- **Contacts and calendars:** CardDAV/CalDAV with Nextcloud, iCloud (contacts and calendars switch on separately per iCloud
-  mailbox, using its app password) and any other DAV server. Month, week and list views, repeating events, reminders;
-  contacts editable without losing fields other apps stored; address book entries suggested when writing.
-- **Tasks, invitations, today:** CalDAV task lists (e.g. Nextcloud Tasks), invitations in mails answered straight into the
-  calendar (with a reply to the organizer), mail → event/task, birthdays from the contacts, a "Today" overview as optional start page.
-- **Files and archive:** attach files from Nextcloud or insert share links, send big attachments as links, store mails
-  (PDF + attachments) in Nextcloud; send attachments or whole mails to Paperless-ngx (tags, correspondent, type – Claude
-  can fill them in) and attach archived Paperless documents to new mails.
-- **Rules, signatures, safety:** server-side mail rules, signatures per sender address with pictures, drag & drop onto folders,
-  forgotten-attachment check, phishing hints (misleading links, faked company names).
-- **Right click everywhere:** sidebar, lists, mails, people, attachments, contacts and events have context menus (long press on touch).
-- **Senders and aliases:** several sender addresses per mailbox (e.g. iCloud+ custom domains) with a default; replies go out
-  from the address the mail was sent to.
-- **Reading:** unified inbox, conversations, smart mailboxes (today, unread, VIP, flagged, later, invoices, attachments),
-  categories, full-text search (also on the server), attachments, tracking pixels removed, images through Photon,
-  light mails darkened in dark mode, one-tap unsubscribe.
-- **Writing:** reply below the mail, rich text, attachments, undo send, send later, drafts, templates, follow-up reminders.
-- **Organising:** swipe (gestures configurable), archive, move, snooze, VIP, block, mute, everything with undo; step through
-  mails without going back to the list; keyboard shortcuts.
-- **Claude (optional, Anthropic API key):** summaries with key facts, to-dos and one-tap reply ideas; "write with Claude"
-  and rewrites (shorter, friendlier, formal, spelling, translate) in the editor and the quick reply; "tidy up" proposals for a
-  list; rules with a plain-language condition ("Claude decides"); an assistant that searches and reads your mail and
-  calendar, proposes changes and drafts mails. Two models to choose (fast / writing), token usage per feature. Claude never
-  changes or sends anything without your confirmation.
-- **Notifications:** new mail within seconds (IMAP IDLE), web push, also on iPhone when added to the home screen.
+<details open>
+<summary><b>Mail</b></summary>
 
-## Run it
+- Unified inbox, conversations, smart mailboxes (today, unread, VIP, flagged, later, invoices, attachments, newsletters) and categories
+- New mail within seconds (IMAP IDLE) and web push – also on the iPhone home screen
+- Type an address, Photon finds the servers (known providers, MX records of your own domain, Thunderbird directory); Microsoft sign-in without storing a password
+- Several sender addresses per mailbox with a default; replies go out from the address the mail was sent to
+- Writing: rich text, signatures per address (with pictures), templates, undo send, send later, follow-up reminders, forgotten-attachment check, offline outbox
+- Reading: tracking pixels removed, remote images through Photon, light mails darkened in dark mode, phishing hints, one-tap unsubscribe
+- Organising: swipe gestures (configurable), archive, move, snooze, VIP, block, mute – everything with undo; server-side rules; drag & drop; keyboard shortcuts
+- Right click (or long press) everywhere
+
+</details>
+
+<details>
+<summary><b>Contacts, calendar, tasks</b></summary>
+
+- CardDAV / CalDAV with Nextcloud, iCloud and any DAV server
+- Month, week and list views, repeating events, reminders, CalDAV task lists, birthdays from your contacts
+- Invitations in mails answered straight into the calendar; any mail → event or task
+- A "Today" page with what's coming up and what's unread
+
+</details>
+
+<details>
+<summary><b>Files: Nextcloud and Paperless-ngx</b></summary>
+
+- Attach files from Nextcloud, insert share links, send big attachments as links automatically
+- Store a mail (as PDF) and its attachments in a Nextcloud folder
+- Send attachments or whole mails to **Paperless-ngx** with title, correspondent, type and tags – Claude can fill them in from your existing lists
+- Let Claude go through "the last 30 days" and propose every PDF worth keeping, or file them automatically with a rule
+- Attach archived Paperless documents to new mails
+- Attachments open in Photon's own viewer – no dead ends in the iPhone app
+
+</details>
+
+<details>
+<summary><b>Claude (optional, bring your own Anthropic API key)</b></summary>
+
+- Summaries with key facts, to-dos and one-tap reply ideas
+- "Write with Claude" and rewrites (shorter, friendlier, formal, spelling, translate) in the editor and the quick reply
+- Tidy-up proposals for a whole list, rules with a plain-language condition ("Claude decides")
+- An assistant that searches and reads your mail and calendar, proposes changes, drafts mails and files documents
+- Two models to choose (fast / writing), token usage per feature
+- Claude only *proposes* – nothing is changed, sent or filed before you confirm
+
+</details>
+
+## Quick start
 
 ```bash
 mkdir photon && cd photon
 curl -fsSL https://raw.githubusercontent.com/wayne-vo/photon/main/docker-compose.yml -o docker-compose.yml
-# set PHOTON_SECRET (openssl rand -hex 32) and PUBLIC_URL, e.g. in a .env file next to it
+echo "PHOTON_SECRET=$(openssl rand -hex 32)" > .env
+echo "PUBLIC_URL=https://mail.example.com" >> .env
 docker compose up -d
 ```
 
-Open `PUBLIC_URL`. The first account you create becomes the administrator; more users are added under
-Settings → Users. Put Photon behind HTTPS (reverse proxy) – passkeys and push notifications need it.
+Open `PUBLIC_URL`. **The first account you create becomes the administrator**; more users are added under
+Settings → Users. Put Photon behind HTTPS – passkeys and push notifications need it.
 
 | Variable | Meaning |
 |---|---|
-| `PHOTON_SECRET` | Required. Encrypts stored mailbox passwords. Never change it after the first start. |
+| `PHOTON_SECRET` | **Required.** Encrypts stored mailbox passwords and tokens. Never change it after the first start. |
 | `PUBLIC_URL` | The address users open Photon at, e.g. `https://mail.example.com`. |
-| `PHOTON_PORT` | Host port (compose file only), default 3000. |
+| `PHOTON_PORT` | Host port (compose file only), default `3000`. |
 | `PHOTON_TZ` | Time zone for calendar times without one ("floating"), default `Europe/Berlin`. |
-| `PHOTON_ANTHROPIC_KEY` | Optional. An Anthropic API key for every user who hasn't entered an own one (Settings → Claude). |
+| `PHOTON_ANTHROPIC_KEY` | Optional. An Anthropic API key for every user who hasn't entered their own (Settings → Claude). |
 
-All data lives in the volume `/data` (`photon.db`). Back it up.
+All data lives in the volume `/data` (`photon.db`) – back it up.
 
-### Automatic updates
+**Images:** `ghcr.io/wayne-vo/photon:latest` follows `main`; pin a release with `:0.1.0` or `:0.1`. Both `amd64` and `arm64`.
 
-Photon can update itself from GitHub without Watchtower: a systemd timer checks `main` every minute,
-pulls the matching image, restarts the container and rolls back if it does not become healthy.
+<details>
+<summary><b>Reverse proxy notes</b></summary>
+
+Photon streams live updates (Server-Sent Events). With nginx / Nginx Proxy Manager add:
+
+```nginx
+proxy_buffering off;
+client_max_body_size 50m;
+```
+
+</details>
+
+<details>
+<summary><b>Automatic updates</b></summary>
+
+A systemd timer checks `main` every minute, pulls the matching image, restarts the container and rolls back if it
+does not become healthy – no Watchtower needed.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/wayne-vo/photon/main/deploy/auto-update-einrichten.sh | bash -s /path/to/photon
 journalctl -u photon-update -n 50
 ```
 
-### Locked out?
+</details>
+
+<details>
+<summary><b>Locked out?</b></summary>
 
 ```bash
 docker exec -it photon node server/dist/cli.js reset-2fa <username>       # turn off two-factor
 docker exec -it photon node server/dist/cli.js reset-password <username>  # prints a temporary password
 docker exec -it photon node server/dist/cli.js list-users
 ```
+
+</details>
+
+## Connecting things
+
+| What | Where in Photon | You need |
+|---|---|---|
+| Mailboxes | Settings → Mailboxes | The address and its (app) password, or Microsoft sign-in |
+| Contacts & calendars | Settings → Contacts & calendars | Nextcloud / iCloud / DAV address and an app password |
+| Nextcloud files | Settings → Files & Paperless | The same Nextcloud (switch on "Files") or one just for files |
+| Paperless-ngx | Settings → Files & Paperless | Its address (reachable from the Photon server) and an API token |
+| Claude | Settings → Claude | An Anthropic API key (or `PHOTON_ANTHROPIC_KEY`) |
 
 ## Development
 
@@ -86,6 +169,15 @@ npm run dev        # API on :3000, web app on :5173
 npm run typecheck && npm run build
 ```
 
+Server: Node 24, TypeScript, Hono, SQLite (`node:sqlite`), ImapFlow, Nodemailer, tsdav.
+Web: React 19, Vite, Tailwind 4, TanStack Query. Notes for contributors (and coding agents) are in [`CLAUDE.md`](CLAUDE.md).
+
+## Roadmap
+
+- PGP (sign, encrypt, verify)
+- Out-of-office replies
+- More tests against real providers – reports welcome in [issues](https://github.com/wayne-vo/photon/issues)
+
 ## Credits
 
 Ideas for the mail features come from [Post](https://github.com/StephanBaartz/post) by Stephan Baartz (MIT).
@@ -93,4 +185,4 @@ The interface follows [Intersphere](https://github.com/wayne-vo/intersphere).
 
 ## License
 
-MIT, see `LICENSE`.
+[MIT](LICENSE)
