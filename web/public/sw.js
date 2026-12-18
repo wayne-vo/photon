@@ -11,7 +11,7 @@
 const VERSION = "v1";
 const SHELL = `photon-shell-${VERSION}`;
 // Rename when the app icon changes – /icons are cached first, so a new name drops the old ones.
-const ASSETS = `photon-assets-${VERSION}-1`;
+const ASSETS = `photon-assets-${VERSION}-2`;
 const DATA = `photon-data-${VERSION}`;
 const THUMBS = `photon-thumbs-${VERSION}`;
 const KEEP = [SHELL, ASSETS, DATA, THUMBS];

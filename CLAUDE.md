@@ -21,7 +21,7 @@ Intersphere (wayne-vo/intersphere); the mail ideas come from Stephan Baartz's "P
   - Every query is scoped to the signed-in user (accounts.user_id). Senders: `identities` per mailbox (the mailbox address itself + aliases, one default). Areas: each mailbox is `private` or `work`; lists take `?area=`.
   - Avatars live in their own table (`avatars`), `users.avatar_version` busts caches; `/api/avatars/:id?v=`.
 - `web/` – React 19 + Vite + Tailwind 4 + TanStack Query + react-router 7.
-  - Design tokens are CSS variables in `src/index.css` (light default, `.dark` override). Use `bg-surface`, `text-muted`, `border-line`, `text-accent` etc. – no hard-coded colours. Accent violet + teal, same as Intersphere.
+  - Design tokens are CSS variables in `src/index.css` (light default, `.dark` override). Use `bg-surface`, `text-muted`, `border-line`, `text-accent` etc. – no hard-coded colours. Accent blue + sky (matches the app icon); layout and components as in Intersphere.
   - All UI strings go through `useT()` (`src/lib/i18n.ts`); add keys to both `de` and `en` (typecheck enforces this).
   - Mobile: tab bar docked to the bottom. `md+` (≥ 740 px, iPad counts as desktop): sidebar (icon-only until `lg`).
   - Pages are lazy-loaded in `App.tsx`. Errors inside a page must never blank the whole app: pages render inside `ErrorBoundary` (Shell). Stale lazy chunks after an update trigger one automatic reload.
@@ -31,7 +31,7 @@ Intersphere (wayne-vo/intersphere); the mail ideas come from Stephan Baartz's "P
 - The encryption salt in `crypto.ts` (`photon:enc:`) must never change: stored mailbox passwords depend on it.
 
 ## App icon
-- Faceted envelope (violet) with a teal spark on #120B2E. Sources: `web/public/icons/favicon.svg` (rounded, also the in-app logo) and `maskable.svg` (full bleed, motif inside the 80 % safe zone). PNGs: `rsvg-convert -w 512 favicon.svg -o icon-512.png`, `-w 192 … icon-192.png`, `-w 512 maskable.svg -o icon-maskable-512.png`, `-w 180 maskable.svg -o apple-touch-icon.png`. No SVG masks (Safari renders them blurry). When the icon changes, rename the `ASSETS` cache in `sw.js`.
+- "Gleiter": a paper glider seen from above in blues (left wing #BAE6FD→#0EA5E9, right #60A5FA→#1D4ED8) on white. Sources: `web/public/icons/favicon.svg` (rounded, also the in-app logo) and `maskable.svg` (full bleed, motif inside the 80 % safe zone). PNGs: `rsvg-convert -w 512 favicon.svg -o icon-512.png`, `-w 192 … icon-192.png`, `-w 512 maskable.svg -o icon-maskable-512.png`, `-w 180 maskable.svg -o apple-touch-icon.png`. No SVG masks (Safari renders them blurry). When the icon changes, rename the `ASSETS` cache in `sw.js`.
 
 ## Conventions
 - Mailbox credentials are per user, encrypted with `PHOTON_SECRET` (`crypto.ts`). Never return them to the client.

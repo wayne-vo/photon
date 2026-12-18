@@ -42,7 +42,7 @@ const STEPS: Record<string, { steps: MessageKey[]; link?: string }> = {
   tonline: { steps: ["mailboxes.steps.tonline.1"] },
 };
 
-const COLORS = ["#7048e8", "#0d9488", "#3b82f6", "#ea4335", "#f59e0b", "#18a058", "#db2777", "#64748b"];
+const COLORS = ["#2563eb", "#0ea5e9", "#7048e8", "#0d9488", "#ea4335", "#f59e0b", "#18a058", "#db2777", "#64748b"];
 
 function StatusDot({ a }: { a: Account }) {
   const { t } = useT();

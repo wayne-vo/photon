@@ -312,7 +312,7 @@ export const mailRoutes = new Hono<AppEnv>()
     if (!smtp.ok) return c.json({ error: smtp.error, stage: "smtp", detail: smtp.detail }, 400);
     const id = insertAccount(user.id, {
       ...b,
-      color: b.color ?? PROVIDERS[b.provider]?.color ?? "#7048e8",
+      color: b.color ?? PROVIDERS[b.provider]?.color ?? "#2563eb",
       secret: { kind: "password", password: b.password },
     });
     sync.startAccount(id);

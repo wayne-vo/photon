@@ -13,10 +13,10 @@ function useGroups() {
     {
       key: "settings.account",
       items: [
-        { to: "profile", key: "settings.profile", icon: User, color: "#7048e8" },
-        { to: "appearance", key: "settings.appearance", icon: Palette, color: "#0d9488" },
+        { to: "profile", key: "settings.profile", icon: User, color: "#2563eb" },
+        { to: "appearance", key: "settings.appearance", icon: Palette, color: "#0ea5e9" },
         { to: "mailboxes", key: "settings.mailboxes", icon: Mail, color: "#3b82f6" },
-        { to: "mail", key: "settings.mail", icon: SlidersHorizontal, color: "#0ea5e9" },
+        { to: "mail", key: "settings.mail", icon: SlidersHorizontal, color: "#0891b2" },
         { to: "security", key: "settings.security", icon: KeyRound, color: "#17a673" },
       ],
     },
