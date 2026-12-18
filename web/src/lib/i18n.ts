@@ -433,5 +433,8 @@ export function errorMessage(t: T, err: unknown) {
   const msg = code && key in de ? t(key) : t("error.generic");
   // Upstream HTTP status helps when something unexpected comes back.
   const status = code === "bad_response" && e?.detail ? /HTTP \d{3}/.exec(e.detail)?.[0] : null;
-  return status ? `${msg} (${status})` : msg;
+  if (status) return `${msg} (${status})`;
+  // Unexpected answers from Claude: show what came back, so the cause can be found.
+  if ((code === "ai_failed" || code === "ai_unreachable") && e?.detail) return `${msg} (${e.detail.replace(/\s+/g, " ").slice(0, 180)})`;
+  return msg;
 }

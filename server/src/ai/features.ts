@@ -1,7 +1,7 @@
 // What Claude does in Photon: summaries with reply ideas, tidy-up proposals, drafting, the assistant
 // with tools over the user's mail, and AI conditions in rules.
 import { all, one } from "../db.js";
-import { FALLBACK_TZ } from "../dav/ical.js";
+import { FALLBACK_TZ, expand } from "../dav/ical.js";
 import { AiError, cached, complete, store, stream, structured, type Block, type Msg, type Tool } from "./claude.js";
 import { line, mailText, persona, row, rows, styleHint, threadText } from "./context.js";
 
@@ -264,16 +264,33 @@ function searchMail(userId: string, a: { query?: string; from?: string; box?: st
 
 function calendar(userId: string, a: { from?: string; to?: string }) {
   const from = Date.parse(a.from ?? "") || Date.now();
-  const to = Date.parse(a.to ?? "") || from + 7 * 864e5;
-  const ev = all<{ summary: string; location: string; start: number; end: number; all_day: number; recurring: number }>(
-    `SELECT e.summary, e.location, e.start, e."end", e.all_day, e.recurring FROM dav_events e JOIN dav_collections c ON c.id = e.collection_id
-     JOIN dav_sources s ON s.id = c.source_id WHERE s.user_id = ? AND c.enabled = 1 AND ((e.start < ? AND e."end" > ?) OR e.recurring = 1) ORDER BY e.start LIMIT 80`,
-    userId, to, from,
+  let to = Date.parse(a.to ?? "") || from + 7 * 864e5;
+  if (to <= from) to = from + 864e5;
+  if (to - from > 120 * 864e5) to = from + 120 * 864e5;
+  // Same selection as the calendar view: single events in the range, repeating ones expanded to their dates.
+  const rows = all<{ data: string; summary: string; location: string; start: number; end: number; all_day: number; recurring: number }>(
+    `SELECT e.data, e.summary, e.location, e.start, e."end" AS "end", e.all_day, e.recurring FROM dav_events e JOIN dav_collections c ON c.id = e.collection_id
+     JOIN dav_sources s ON s.id = c.source_id WHERE s.user_id = ? AND c.enabled = 1 AND s.calendars = 1
+     AND e.start < ? AND (CASE WHEN e.recurring = 1 THEN e.rec_end ELSE e."end" END) > ?`,
+    userId, to + 864e5, from - 864e5,
   );
+  const list: { summary: string; location: string; start: number; end: number; allDay: boolean; recurring: boolean }[] = [];
+  for (const r of rows) {
+    if (!r.recurring) list.push({ summary: r.summary, location: r.location, start: r.start, end: r.end, allDay: !!r.all_day, recurring: false });
+    else {
+      try {
+        for (const o of expand(r.data, from - 864e5, to + 864e5, 100)) list.push({ summary: o.summary, location: o.location, start: o.start, end: o.end, allDay: o.allDay, recurring: true });
+      } catch {
+        /* a broken series must not break the answer */
+      }
+    }
+  }
+  // All-day events sit at UTC midnight: keep those whose day touches the range.
+  const ev = list.filter((e) => (e.allDay ? e.end > from - 864e5 && e.start < to : e.end > from && e.start < to)).sort((x, y) => x.start - y.start).slice(0, 120);
   const fmt = (ts: number, day: boolean) =>
     new Date(ts).toLocaleString("en-GB", { timeZone: day ? "UTC" : FALLBACK_TZ, weekday: "short", day: "numeric", month: "short", ...(day ? {} : { hour: "2-digit", minute: "2-digit" }) });
   const events = ev.length
-    ? ev.map((e) => `${fmt(e.start, !!e.all_day)}${e.all_day ? " (all day)" : ` – ${fmt(e.end, false)}`} | ${e.summary}${e.location ? ` @ ${e.location}` : ""}${e.recurring ? " (repeats; check the date)" : ""}`).join("\n")
+    ? ev.map((e) => `${fmt(e.start, e.allDay)}${e.allDay ? " (all day)" : ` – ${fmt(e.end, false)}`} | ${e.summary || "(no title)"}${e.location ? ` @ ${e.location}` : ""}${e.recurring ? " (repeating)" : ""}`).join("\n")
     : "No events in that range.";
   // Open tasks due in the range (or overdue, or without a date).
   const todos = all<{ summary: string; due: number | null; due_all_day: number }>(
@@ -387,7 +404,10 @@ ${ctx ? `\nThe user currently has this mail open:\n${ctx.text}` : ""}${context.b
   const msgs: Msg[] = history.slice(-20).map((m) => ({ role: m.role, content: typeof m.content === "string" ? m.content.slice(0, 8000) : m.content }));
   for (let round = 0; round < 8; round++) {
     const res = await stream(userId, { tier: "smart", feature: "assistant", maxTokens: 2500, system, messages: msgs, tools: TOOLS, signal }, (t) => emit({ type: "text", text: t }));
-    msgs.push({ role: "assistant", content: res.content });
+    // The API refuses empty text blocks in the history.
+    const content = res.content.filter((b) => b.type !== "text" || b.text.trim());
+    if (!content.length) break;
+    msgs.push({ role: "assistant", content });
     const uses = res.content.filter((b): b is Extract<Block, { type: "tool_use" }> => b.type === "tool_use");
     if (!uses.length || res.stop_reason !== "tool_use") break;
     const results: Block[] = [];

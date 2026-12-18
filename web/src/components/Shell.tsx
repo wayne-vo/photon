@@ -338,6 +338,10 @@ export function Shell() {
   // Full-height pages (own scrolling panes): mail, contacts, calendar.
   const mail = pathname === "/" || pathname.startsWith("/m/") || pathname === "/mailboxes" || pathname.startsWith("/contacts") || pathname.startsWith("/calendar") || pathname.startsWith("/tasks") || pathname.startsWith("/claude") || pathname.startsWith("/newsletters");
   const [collapsed] = useSidebarCollapsed();
+  useEffect(() => {
+    document.documentElement.classList.toggle("pane-page", mail);
+    return () => document.documentElement.classList.remove("pane-page");
+  }, [mail]);
   return (
     <div className="min-h-dvh">
       <Sidebar />
