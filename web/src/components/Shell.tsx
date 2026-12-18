@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
-import { NavLink, Outlet, useLocation } from "react-router";
+import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { Inbox, LogOut, MoreHorizontal, Settings, Mailbox, WifiOff } from "lucide-react";
 import { api, useMe } from "@/lib/api";
 import { useT, type MessageKey } from "@/lib/i18n";
-import { useMailEvents } from "@/lib/mail";
+import { useMailEvents, useOverview } from "@/lib/mail";
+import { trackVisibility } from "@/lib/push";
 import { Composer } from "./mail/Composer";
 import { Toaster } from "./Toast";
 import { cn } from "./ui";
@@ -192,6 +193,24 @@ function OfflineBanner() {
 export function Shell() {
   const { pathname } = useLocation();
   useMailEvents();
+  const navigate = useNavigate();
+  useEffect(() => trackVisibility(), []);
+  // A tapped notification asks the open app to show the mail.
+  useEffect(() => {
+    const on = (e: MessageEvent) => {
+      const d = e.data as { type?: string; url?: string } | null;
+      if (d?.type === "navigate" && d.url?.startsWith("/")) navigate(d.url);
+    };
+    navigator.serviceWorker?.addEventListener("message", on);
+    return () => navigator.serviceWorker?.removeEventListener("message", on);
+  }, [navigate]);
+  // The app icon shows the number of unread mails (where supported).
+  const unread = useOverview().data?.counts.inbox;
+  useEffect(() => {
+    const n = navigator as Navigator & { setAppBadge?: (n: number) => Promise<void>; clearAppBadge?: () => Promise<void> };
+    if (unread === undefined) return;
+    void (unread ? n.setAppBadge?.(unread) : n.clearAppBadge?.())?.catch(() => undefined);
+  }, [unread]);
   const mail = pathname === "/" || pathname.startsWith("/m/") || pathname === "/mailboxes";
   return (
     <div className="min-h-dvh">

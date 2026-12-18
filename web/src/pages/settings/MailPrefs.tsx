@@ -1,6 +1,12 @@
-import { useT } from "@/lib/i18n";
+import { useEffect, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Bell, FileText, Pencil, Plus, Trash2 } from "lucide-react";
+import { api } from "@/lib/api";
+import { errorMessage, useT } from "@/lib/i18n";
 import { usePref } from "@/lib/prefs";
-import { Card, PageHeader, Segmented, Toggle } from "@/components/ui";
+import { currentSubscription, disablePush, enablePush, needsHomeScreen, pushSupported } from "@/lib/push";
+import { toast } from "@/components/Toast";
+import { Button, Card, Field, Input, Modal, Notice, PageHeader, Section, Segmented, Toggle } from "@/components/ui";
 
 function Row({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
   return (
@@ -14,7 +20,146 @@ function Row({ title, hint, children }: { title: string; hint?: string; children
   );
 }
 
-/** How mail behaves – stored per user, the same on every device. */
+function Notifications() {
+  const { t } = useT();
+  const [on, setOn] = useState<boolean | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [vipOnly, setVipOnly] = usePref<boolean>("push.vipOnly", false);
+  const [newsletters, setNewsletters] = usePref<boolean>("push.newsletters", false);
+  useEffect(() => {
+    void currentSubscription().then((s) => setOn(!!s && Notification.permission === "granted"));
+  }, []);
+  const supported = pushSupported();
+  const home = needsHomeScreen();
+  return (
+    <Section title={t("mailprefs.push")} description={t("mailprefs.pushIntro")}>
+      <Card className="divide-y divide-line">
+        {home ? (
+          <div className="p-4">
+            <Notice>{t("mailprefs.pushHomeScreen")}</Notice>
+          </div>
+        ) : !supported ? (
+          <div className="p-4">
+            <Notice>{t("mailprefs.pushUnsupported")}</Notice>
+          </div>
+        ) : (
+          <Row title={t("mailprefs.pushDevice")} hint={on ? t("mailprefs.pushOn") : t("mailprefs.pushOff")}>
+            <Toggle
+              checked={!!on}
+              disabled={busy || on === null}
+              onChange={async (v) => {
+                setBusy(true);
+                try {
+                  if (v) await enablePush();
+                  else await disablePush();
+                  setOn(v);
+                } catch (e) {
+                  toast({ text: (e as Error).message === "denied" ? t("mailprefs.pushDenied") : errorMessage(t, e), tone: "danger" });
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            />
+          </Row>
+        )}
+        <Row title={t("mailprefs.pushVipOnly")}>
+          <Toggle checked={vipOnly} onChange={setVipOnly} />
+        </Row>
+        <Row title={t("mailprefs.pushNewsletters")}>
+          <Toggle checked={newsletters} onChange={setNewsletters} />
+        </Row>
+        {on && (
+          <div className="px-4 py-3">
+            <Button size="sm" icon={<Bell className="size-3.5" />} onClick={() => void api("/mail/push/test", { method: "POST" })}>
+              {t("mailprefs.pushTest")}
+            </Button>
+          </div>
+        )}
+      </Card>
+    </Section>
+  );
+}
+
+type Template = { id: number; name: string; subject: string; body: string };
+
+function Templates() {
+  const { t } = useT();
+  const qc = useQueryClient();
+  const list = useQuery({ queryKey: ["mail", "templates"], queryFn: () => api<Template[]>("/mail/templates") });
+  const [edit, setEdit] = useState<Partial<Template> | null>(null);
+  const save = useMutation({
+    mutationFn: (x: Partial<Template>) => api<Template[]>("/mail/templates", { body: x }),
+    onSuccess: (d) => {
+      qc.setQueryData(["mail", "templates"], d);
+      setEdit(null);
+    },
+  });
+  return (
+    <Section
+      title={t("mail.templates")}
+      description={t("mailprefs.templatesIntro")}
+      action={
+        <Button size="sm" icon={<Plus className="size-3.5" />} onClick={() => setEdit({ name: "", subject: "", body: "" })}>
+          {t("common.add")}
+        </Button>
+      }
+    >
+      <Card className="divide-y divide-line">
+        {!list.data?.length && <p className="p-4 text-[13.5px] text-subtle">{t("mailprefs.templatesNone")}</p>}
+        {list.data?.map((x) => (
+          <div key={x.id} className="flex items-center gap-3 px-4 py-3">
+            <FileText className="size-4 text-accent" />
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-[15px] font-semibold">{x.name}</div>
+              <div className="truncate text-[13px] text-subtle">{x.subject || x.body.slice(0, 80)}</div>
+            </div>
+            <button onClick={() => setEdit(x)} className="rounded-lg p-1.5 text-muted hover:text-fg">
+              <Pencil className="size-4" />
+            </button>
+            <button
+              onClick={async () => {
+                await api(`/mail/templates/${x.id}`, { method: "DELETE" });
+                void qc.invalidateQueries({ queryKey: ["mail", "templates"] });
+              }}
+              className="rounded-lg p-1.5 text-muted hover:text-danger"
+            >
+              <Trash2 className="size-4" />
+            </button>
+          </div>
+        ))}
+      </Card>
+      {edit && (
+        <Modal open onClose={() => setEdit(null)} title={edit.id ? edit.name || "" : t("mailprefs.templateNew")}>
+          <form
+            className="space-y-4"
+            onSubmit={(e) => {
+              e.preventDefault();
+              save.mutate(edit);
+            }}
+          >
+            <Field label={t("mail.folder.name")}>{(id) => <Input id={id} required value={edit.name ?? ""} onChange={(e) => setEdit({ ...edit, name: e.target.value })} />}</Field>
+            <Field label={t("mail.field.subject")} optional={t("common.optional")}>{(id) => <Input id={id} value={edit.subject ?? ""} onChange={(e) => setEdit({ ...edit, subject: e.target.value })} />}</Field>
+            <Field label={t("mailprefs.templateText")}>
+              {(id) => (
+                <textarea id={id} rows={7} required value={edit.body ?? ""} onChange={(e) => setEdit({ ...edit, body: e.target.value })} className="w-full rounded-xl border border-line bg-surface-2 px-3.5 py-2.5 text-[15px] outline-none focus:border-accent" />
+              )}
+            </Field>
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="ghost" onClick={() => setEdit(null)}>
+                {t("common.cancel")}
+              </Button>
+              <Button type="submit" variant="primary" loading={save.isPending}>
+                {t("common.save")}
+              </Button>
+            </div>
+          </form>
+        </Modal>
+      )}
+    </Section>
+  );
+}
+
+/** How mail behaves – stored per user, the same on every device (push is per device). */
 export function MailPrefsPage() {
   const { t } = useT();
   const [threads, setThreads] = usePref<boolean>("mail.threads", true);
@@ -23,7 +168,7 @@ export function MailPrefsPage() {
   const [undo, setUndo] = usePref<number>("mail.undoSeconds", 10);
   const [follow, setFollow] = usePref<number>("mail.followUpDays", 3);
   return (
-    <div className="space-y-6">
+    <div className="space-y-8">
       <PageHeader title={t("settings.mail")} subtitle={t("mailprefs.intro")} />
       <Card className="divide-y divide-line">
         <Row title={t("mailprefs.threads")} hint={t("mailprefs.threadsHint")}>
@@ -57,6 +202,8 @@ export function MailPrefsPage() {
           />
         </Row>
       </Card>
+      <Notifications />
+      <Templates />
     </div>
   );
 }

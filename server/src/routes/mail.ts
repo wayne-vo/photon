@@ -10,6 +10,7 @@ import { detect, PROVIDERS } from "../mail/providers.js";
 import * as sync from "../mail/sync.js";
 import * as send from "../mail/send.js";
 import * as disposable from "../mail/disposable.js";
+import * as push from "../mail/push.js";
 import { fetchImage, oneClickUnsubscribe, prepareHtml } from "../mail/html.js";
 import { htmlToText } from "../mail/text.js";
 
@@ -957,6 +958,70 @@ export const mailRoutes = new Hono<AppEnv>()
       run("DELETE FROM drafts WHERE id = ?", c.req.param("id"));
       if (d.server_uid && d.account_id) await sync.deleteByUid(d.account_id, "drafts", d.server_uid).catch(() => undefined);
     }
+    return c.json({ ok: true });
+  })
+
+  // ---- Snooze ("remind me later") --------------------------------------------------------
+  .post("/snooze", async (c) => {
+    const user = c.get("user");
+    const b = z.object({ id: z.number().int(), until: z.number().int() }).parse(await c.req.json());
+    const m = myMessage(user.id, b.id);
+    if (b.until <= now()) throw new HTTPException(400, { message: "invalid" });
+    run(
+      `INSERT INTO reminders (account_id, msgid, kind, due_at, thread, subject, done) VALUES (?, ?, 'snooze', ?, ?, ?, 0)
+       ON CONFLICT(account_id, msgid, kind) DO UPDATE SET due_at = excluded.due_at, done = 0`,
+      m.account_id, m.msgid, b.until, m.thread, m.subject,
+    );
+    sync.emit({ type: "messages", userId: user.id, accountId: m.account_id });
+    return c.json({ ok: true });
+  })
+  .delete("/snooze/:id", (c) => {
+    const user = c.get("user");
+    const m = myMessage(user.id, Number(c.req.param("id")));
+    run("DELETE FROM reminders WHERE account_id = ? AND msgid = ? AND kind = 'snooze'", m.account_id, m.msgid);
+    sync.emit({ type: "messages", userId: user.id, accountId: m.account_id });
+    return c.json({ ok: true });
+  })
+
+  // ---- Templates --------------------------------------------------------------------------
+  .get("/templates", (c) => c.json(all("SELECT id, name, subject, body FROM templates WHERE user_id = ? ORDER BY position, id", c.get("user").id)))
+  .post("/templates", async (c) => {
+    const user = c.get("user");
+    const b = z.object({ id: z.number().int().optional(), name: z.string().trim().min(1).max(80), subject: z.string().max(300).default(""), body: z.string().max(100_000) }).parse(await c.req.json());
+    if (b.id) run("UPDATE templates SET name = ?, subject = ?, body = ? WHERE id = ? AND user_id = ?", b.name, b.subject, b.body, b.id, user.id);
+    else run("INSERT INTO templates (user_id, name, subject, body, position) VALUES (?, ?, ?, ?, ?)", user.id, b.name, b.subject, b.body, now());
+    return c.json(all("SELECT id, name, subject, body FROM templates WHERE user_id = ? ORDER BY position, id", user.id));
+  })
+  .delete("/templates/:id", (c) => {
+    run("DELETE FROM templates WHERE id = ? AND user_id = ?", Number(c.req.param("id")), c.get("user").id);
+    return c.json({ ok: true });
+  })
+
+  // ---- Push notifications -------------------------------------------------------------------
+  .get("/push/key", (c) => c.json({ key: push.publicKey() }))
+  .post("/push/subscribe", async (c) => {
+    const b = z
+      .object({ subscription: z.object({ endpoint: z.string().url().max(1000), keys: z.object({ p256dh: z.string().max(200), auth: z.string().max(100) }) }), device: z.string().max(120) })
+      .parse(await c.req.json());
+    try {
+      push.subscribe(c.get("user").id, b.subscription, b.device);
+    } catch {
+      throw new HTTPException(400, { message: "invalid_subscription" });
+    }
+    return c.json({ ok: true });
+  })
+  .post("/push/unsubscribe", async (c) => {
+    const { endpoint } = z.object({ endpoint: z.string().max(1000) }).parse(await c.req.json());
+    push.unsubscribe(c.get("user").id, endpoint);
+    return c.json({ ok: true });
+  })
+  .post("/push/test", async (c) => {
+    await push.notify(c.get("user").id, { title: "Photon", body: "✓", url: "/" }, { always: true });
+    return c.json({ ok: true });
+  })
+  .post("/push/visible", async (c) => {
+    const b = z.object({ device: z.string().max(120), visible: z.boolean() }).parse(await c.req.json());
+    push.setVisible(c.get("user").id, b.device, b.visible);
     return c.json({ ok: true });
   })
 

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   Archive, BellOff, Bell, ChevronLeft, ChevronDown, ChevronUp, Code2, CornerUpLeft, CornerUpRight, Download, Eye, FileText, FolderInput, Image as ImageIcon,
-  Mail, MailOpen, MoreHorizontal, Printer, Reply, ReplyAll, ShieldAlert, ShieldOff, Star, Trash2, Undo2, UserX, MailX,
+  Mail, MailOpen, MoreHorizontal, Printer, Clock, AlarmClockOff, Reply, ReplyAll, ShieldAlert, ShieldOff, Star, Trash2, Undo2, UserX, MailX,
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { useT, errorMessage } from "@/lib/i18n";
@@ -339,7 +339,39 @@ export function Reader({ id, onBack, onDone }: { id: number; onBack?: () => void
   const inJunk = clicked.role === "junk";
   const muted = !!thread.data?.muted;
 
+  const snooze = async (until: number) => {
+    onDone();
+    await api("/mail/snooze", { body: { id: clicked.id, until } });
+    void invalidateMail(qc);
+    toast({
+      text: t("mail.done.snoozed", { when: new Date(until).toLocaleString(locale, { weekday: "short", hour: "2-digit", minute: "2-digit" }) }),
+      action: { label: t("mail.undo"), run: async () => { await api(`/mail/snooze/${clicked.id}`, { method: "DELETE" }); void invalidateMail(qc); } },
+    });
+  };
+  const at = (days: number, hour: number) => {
+    const d = new Date();
+    d.setDate(d.getDate() + days);
+    d.setHours(hour, 0, 0, 0);
+    return d.getTime();
+  };
+  const nextWeekday = (wd: number, hour: number) => {
+    const d = new Date();
+    d.setDate(d.getDate() + (((wd - d.getDay() + 7) % 7) || 7));
+    d.setHours(hour, 0, 0, 0);
+    return d.getTime();
+  };
+  const snoozeItems: MenuItem[] = [
+    ...(new Date().getHours() < 17 ? [{ label: t("mail.snooze.evening"), onClick: () => void snooze(at(0, 18)) }] : []),
+    { label: t("mail.snooze.tomorrow"), onClick: () => void snooze(at(1, 8)) },
+    { label: t("mail.snooze.weekend"), onClick: () => void snooze(nextWeekday(6, 9)) },
+    { label: t("mail.snooze.nextWeek"), onClick: () => void snooze(nextWeekday(1, 8)) },
+    { label: t("mail.snooze.inMonth"), onClick: () => void snooze(at(30, 8)) },
+  ];
+
   const more: MenuItem[] = [
+    clicked.snoozedUntil
+      ? { label: t("mail.unsnooze"), icon: <AlarmClockOff />, onClick: async () => { await api(`/mail/snooze/${clicked.id}`, { method: "DELETE" }); void invalidateMail(qc); toast({ text: t("mail.done.unsnoozed") }); } }
+      : { label: t("mail.snooze"), icon: <Clock />, items: snoozeItems },
     { label: flagged ? t("mail.unflag") : t("mail.flag"), icon: <Star />, onClick: () => void act(allIds, flagged ? "unflag" : "flag", flagged ? t("mail.done.unflagged") : t("mail.done.flagged")) },
     {
       label: t("mail.moveTo"),

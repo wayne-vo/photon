@@ -6,8 +6,21 @@ an app on the iPhone home screen.
 
 Mails stay with your providers (IMAP). Photon keeps headers, previews and opened messages cached.
 
-> Work in progress. This first version contains accounts, sign-in (password, two-factor, passkeys) and the
-> container setup. Mailboxes follow in the next releases.
+## Features
+
+- **Users:** several accounts on one server, sign-in with password, two-factor codes and passkeys (Face ID / Touch ID).
+- **Mailboxes:** iCloud, Gmail, Outlook / Microsoft 365 (sign-in with Microsoft, no password stored) and any IMAP/SMTP
+  mailbox. Type the address, Photon finds the servers (known providers, MX records of own domains, Thunderbird directory).
+  Disposable addresses (receive only) via mail.tm.
+- **Personal and work:** every mailbox belongs to "personal" or "work"; a switch at the top shows one or both (per device).
+- **Senders and aliases:** several sender addresses per mailbox (e.g. iCloud+ custom domains) with a default; replies go out
+  from the address the mail was sent to.
+- **Reading:** unified inbox, conversations, smart mailboxes (today, unread, VIP, flagged, later, invoices, attachments),
+  categories, full-text search (also on the server), attachments, tracking pixels removed, images through Photon,
+  light mails darkened in dark mode, one-tap unsubscribe.
+- **Writing:** reply below the mail, rich text, attachments, undo send, send later, drafts, templates, follow-up reminders.
+- **Organising:** swipe, archive, move, snooze, VIP, block, mute, everything with undo; keyboard shortcuts.
+- **Notifications:** new mail within seconds (IMAP IDLE), web push, also on iPhone when added to the home screen.
 
 ## Run it
 
