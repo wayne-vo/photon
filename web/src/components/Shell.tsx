@@ -222,8 +222,14 @@ function TabBar() {
               )
             }
           >
-            <Icon className="size-[24px]" strokeWidth={2} />
-            {t(key)}
+            {({ isActive }) => (
+              <>
+                <span className="press inline-flex">
+                  <Icon key={String(isActive || (to === "/" && inMail))} className={cn("size-[24px]", (isActive || (to === "/" && inMail)) && "animate-pop")} strokeWidth={2} />
+                </span>
+                {t(key)}
+              </>
+            )}
           </NavLink>
         ))}
       </div>
@@ -337,11 +343,15 @@ export function Shell() {
       <Sidebar />
       <main className={cn("pt-safe md:pl-[76px]", !collapsed && "lg:pl-[248px]")}>
         {mail ? (
-          <ErrorBoundary key={pathname.split("/")[1] || "mail"}>
-            <Outlet />
-          </ErrorBoundary>
+          // One key for the whole mail area (list "/", mails "/m/…", mailboxes): the page stays mounted, so
+          // opening a mail and going back can animate instead of rebuilding everything.
+          <div key={["", "m", "mailboxes"].includes(pathname.split("/")[1]) ? "mail" : pathname.split("/")[1]} className="animate-page-in">
+            <ErrorBoundary>
+              <Outlet />
+            </ErrorBoundary>
+          </div>
         ) : (
-          <div key={pathname.split("/")[1]} className="mx-auto w-full max-w-7xl px-4 pt-6 pb-32 sm:px-6 md:px-8 md:pt-10 md:pb-12">
+          <div key={pathname.split("/")[1]} className="mx-auto w-full max-w-7xl min-w-0 px-4 pt-6 pb-32 animate-page-in sm:px-6 md:px-8 md:pt-10 md:pb-12">
             {/* Keyed by path: navigating elsewhere clears an error. */}
             <ErrorBoundary key={pathname}>
               <Outlet />

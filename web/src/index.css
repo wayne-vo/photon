@@ -245,6 +245,116 @@ body::before {
   animation: fade-up 0.28s ease-out both;
 }
 
+/*
+ * Motion. Curves: --ease-glide (soft deceleration, no overshoot) and --ease-pop (small overshoot).
+ * Keyframes end at "none" and use fill-mode backwards, so nothing keeps a transform afterwards
+ * (a lingering transform would move fixed children such as the compose button).
+ */
+:root {
+  --ease-glide: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-pop: cubic-bezier(0.34, 1.4, 0.64, 1);
+}
+.mail-root {
+  overflow-x: clip;
+}
+@keyframes push-in {
+  from {
+    opacity: 0;
+    transform: translate3d(32%, 0, 0);
+  }
+}
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: translate3d(-18%, 0, 0);
+  }
+}
+@keyframes step-next {
+  from {
+    opacity: 0;
+    transform: translate3d(44px, 0, 0);
+  }
+}
+@keyframes step-prev {
+  from {
+    opacity: 0;
+    transform: translate3d(-44px, 0, 0);
+  }
+}
+@keyframes page-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.985);
+  }
+}
+@keyframes sheet-up {
+  from {
+    transform: translate3d(0, 100%, 0);
+  }
+}
+@keyframes scale-in {
+  from {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+}
+@keyframes backdrop-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes pop {
+  0% {
+    transform: scale(0.4);
+    opacity: 0;
+  }
+}
+.animate-push-in {
+  animation: push-in 0.42s var(--ease-glide) backwards;
+}
+.animate-pop-in {
+  animation: pop-in 0.36s var(--ease-glide) backwards;
+}
+.animate-step-next {
+  animation: step-next 0.34s var(--ease-glide) backwards;
+}
+.animate-step-prev {
+  animation: step-prev 0.34s var(--ease-glide) backwards;
+}
+.animate-page-in {
+  animation: page-in 0.22s ease-out backwards;
+}
+.animate-rise-in {
+  animation: rise-in 0.5s var(--ease-glide) backwards;
+}
+.animate-backdrop-in {
+  animation: backdrop-in 0.25s ease-out backwards;
+}
+.animate-sheet {
+  animation: sheet-up 0.46s var(--ease-glide) backwards;
+}
+@media (min-width: 40rem) {
+  .animate-sheet {
+    animation: scale-in 0.28s var(--ease-pop) backwards;
+  }
+}
+.animate-pop {
+  animation: pop 0.38s var(--ease-pop) backwards;
+}
+/* Buttons and tabs give way a little under the finger. */
+.press {
+  transition: transform 0.18s var(--ease-pop);
+}
+.press:active {
+  transform: scale(0.94);
+  transition-duration: 0.06s;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

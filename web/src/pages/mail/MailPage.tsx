@@ -18,9 +18,10 @@ import { copyText } from "@/components/Menu";
 import { Button, Spinner, cn } from "@/components/ui";
 import { MailboxNav, folderName } from "@/components/mail/MailboxNav";
 import { LoadMore, MessageRow, type SwipeKind } from "@/components/mail/MessageList";
+import { useFlipList } from "@/lib/motion";
 import { mailToItems, personExtras, Reader, useActionWithUndo } from "@/components/mail/Reader";
 import { NewFolderDialog } from "@/components/mail/FolderDialog";
-import { setListOrder, successor, useNeighbours } from "@/lib/listOrder";
+import { indexInList, setListOrder, successor, useNeighbours } from "@/lib/listOrder";
 
 const BOX_TITLE: Record<string, MessageKey> = {
   inbox: "mail.box.allInboxes", today: "mail.box.today", unread: "mail.box.unread", vip: "mail.box.vip", flagged: "mail.box.flagged",
@@ -199,6 +200,9 @@ function ListPane({ box, activeId, onOpen, onMenu }: { box: string; activeId: nu
     if (box !== "outbox") setListOrder(messages.filter((m) => m.role !== "drafts").map((m) => m.id));
   }, [messages, box]);
   const accountById = useMemo(() => new Map((accounts.data ?? []).map((a) => [a.id, a])), [accounts.data]);
+  // Rows glide into place when mails leave or arrive (not when switching mailbox or search).
+  const listRef = useRef<HTMLDivElement>(null);
+  useFlipList(listRef, box === "outbox" ? [] : messages.map((m) => m.id), `${box}|${query}|${category}|${onlyUnread}|${threads}`);
   const multiAccount = (overview.data?.accounts.length ?? 0) > 1;
   const isFolder = box.startsWith("folder:");
   const folder = isFolder ? overview.data?.folders.find((f) => f.id === Number(box.split(":")[1])) : undefined;
@@ -429,7 +433,7 @@ function ListPane({ box, activeId, onOpen, onMenu }: { box: string; activeId: nu
             <p className="text-[14.5px]">{searching ? t("mail.noHits") : t("mail.empty")}</p>
           </div>
         ) : (
-          <div>
+          <div ref={listRef} className="relative isolate">
             {messages.map((m) => (
               <MessageRow
                 key={m.id}
@@ -527,6 +531,22 @@ export function MailPage() {
   const open = useCallback((mid: number, replace = false) => navigate(boxPath(box, mid), { replace }), [navigate, box]);
   const nb = useNeighbours(id);
   const qc = useQueryClient();
+  // Which way the view moves: list → mail slides in from the right, back slides the list in from the left,
+  // stepping to the next/previous mail moves sideways. Decided while rendering, from the previous mail.
+  const shown = useRef<{ id: number | null; motion: string }>({ id, motion: "" });
+  if (shown.current.id !== id) {
+    const from = shown.current.id;
+    let motion = "";
+    if (from == null && id != null) motion = "push";
+    else if (from != null && id == null) motion = "pop";
+    else if (from != null && id != null) {
+      const a = indexInList(from);
+      const b = indexInList(id);
+      motion = a >= 0 && b >= 0 && b < a ? "prev" : "next";
+    }
+    shown.current = { id, motion };
+  }
+  const motion = shown.current.motion;
   /** Fallback when the mail wasn't opened from a list on this screen (notification, Heute, Claude, reload): any cached list that holds it. */
   const nextFromCache = useCallback(
     (cur: number) => {
@@ -668,7 +688,15 @@ export function MailPage() {
   if (!wide) {
     return (
       <div className="mail-root">
-        {id ? <Reader id={id} onBack={back} onDone={done} {...step} /> : <ListPane box={box} activeId={null} onOpen={open} onMenu={() => navigate("/mailboxes")} />}
+        {id ? (
+          <div key={id} className={cn("h-full", motion === "push" ? "animate-push-in" : motion === "prev" ? "animate-step-prev" : motion === "next" ? "animate-step-next" : "")}>
+            <Reader id={id} onBack={back} onDone={done} {...step} />
+          </div>
+        ) : (
+          <div className={cn("h-full", motion === "pop" && "animate-pop-in")}>
+            <ListPane box={box} activeId={null} onOpen={open} onMenu={() => navigate("/mailboxes")} />
+          </div>
+        )}
         {!id && (
           <button
             onClick={() => openCompose()}
@@ -698,7 +726,9 @@ export function MailPage() {
       </section>
       <section className="min-w-0 flex-1">
         {id ? (
-          <Reader id={id} onDone={done} {...step} />
+          <div key={id} className={cn("h-full", motion === "prev" ? "animate-step-prev" : motion === "next" ? "animate-step-next" : "animate-page-in")}>
+            <Reader id={id} onDone={done} {...step} />
+          </div>
         ) : (
           <div className="flex h-full flex-col items-center justify-center gap-2 text-subtle">
             <Mail className="size-12 opacity-30" />
