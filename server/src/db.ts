@@ -391,6 +391,20 @@ const migrations: string[] = [
     updated_at INTEGER NOT NULL
   );
   `,
+  // 10: what went to Paperless (attachment part or "pdf" = the mail itself), so nothing is sent twice
+  `
+  CREATE TABLE paperless_sent (
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    message_id INTEGER NOT NULL,
+    part TEXT NOT NULL,
+    task TEXT NOT NULL DEFAULT '',
+    document_id INTEGER,
+    via TEXT NOT NULL DEFAULT 'manual',
+    sent_at INTEGER NOT NULL,
+    PRIMARY KEY (user_id, message_id, part)
+  );
+  CREATE INDEX paperless_sent_task ON paperless_sent(user_id, task);
+  `,
 ];
 
 function migrate() {

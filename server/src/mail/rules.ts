@@ -3,7 +3,9 @@
 import { all, one, run } from "../db.js";
 import * as sync from "./sync.js";
 import { settings as aiSettings } from "../ai/claude.js";
-import { matchCondition } from "../ai/features.js";
+import { matchCondition, paperlessSuggest } from "../ai/features.js";
+import * as archive from "./archive.js";
+import * as paperless from "../paperless.js";
 
 export type Field = "from" | "to" | "subject" | "text" | "any";
 export type Op = "contains" | "is" | "endsWith" | "startsWith" | "notContains";
@@ -19,6 +21,8 @@ export interface Actions {
   read?: boolean;
   flag?: boolean;
   delete?: boolean;
+  /** PDF attachments go to Paperless-ngx (with the user's defaults; Claude fills in title/tags/… when it is set up). */
+  paperless?: boolean;
   /** Keep quiet: no push for matching mails even if they stay in the inbox. */
   silent?: boolean;
   /** Further rules are skipped for a mail this one matched. */
@@ -158,6 +162,8 @@ export async function apply(userId: string, accountId: number, ids: number[], on
   for (const [ruleId, { ids: hit, a }] of plan) {
     count += hit.length;
     run("UPDATE mail_rules SET hits = hits + ? WHERE id = ?", hit.length, ruleId);
+    // Before moving or deleting: the attachments are fetched from where the mail is now.
+    if (a.paperless) await toPaperless(userId, hit, ruleId);
     try {
       if (a.read) await sync.setFlag(userId, hit, "seen", true);
       if (a.flag) await sync.setFlag(userId, hit, "flagged", true);
@@ -169,6 +175,41 @@ export async function apply(userId: string, accountId: number, ids: number[], on
     }
   }
   return { quiet, count };
+}
+
+/** Rule action: every PDF attachment of these mails that wasn't sent yet goes to Paperless. */
+async function toPaperless(userId: string, ids: number[], ruleId: number) {
+  const s = paperless.settings(userId);
+  if (!s.configured) return;
+  const ai = aiSettings(userId);
+  const useAi = !!ai.key && ai.config.enabled;
+  for (const d of archive.unsentPdfs(userId, ids).slice(0, 50)) {
+    try {
+      let o: paperless.UploadOptions = {
+        tags: s.config.tags,
+        correspondent: s.config.correspondent,
+        documentType: s.config.documentType,
+        created: s.config.mailDate ? archive.mailDate(userId, d.id) : undefined,
+      };
+      if (useAi) {
+        try {
+          const g = await paperlessSuggest(userId, d.id, d.name, await paperless.lists(userId));
+          o = {
+            title: g.title || undefined,
+            tags: [...new Set([...(o.tags ?? []), ...g.tags])],
+            correspondent: g.correspondent ?? o.correspondent,
+            documentType: g.documentType ?? o.documentType,
+            created: g.created ?? o.created,
+          };
+        } catch (e) {
+          console.warn(`[photon] rule ${ruleId} paperless suggestion: ${(e as Error).message}`);
+        }
+      }
+      await archive.send(userId, d.id, d.part, o, "rule");
+    } catch (e) {
+      console.warn(`[photon] rule ${ruleId} paperless: ${(e as Error).message}`);
+    }
+  }
 }
 
 /** Applies a rule to what's in the inbox now ("run on existing mails"). */

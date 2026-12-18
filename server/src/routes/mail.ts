@@ -18,9 +18,9 @@ import * as rules from "../mail/rules.js";
 import * as dav from "../dav/sync.js";
 import { inviteForCalendar, inviteReply, parseInvite } from "../dav/ical.js";
 import * as files from "../dav/files.js";
-import { mailPdf } from "../mail/pdf.js";
 import { vcardPhoto } from "../dav/vcard.js";
 import * as paperless from "../paperless.js";
+import * as archive from "../mail/archive.js";
 import { paperlessSuggest } from "../ai/features.js";
 import dns from "node:dns/promises";
 
@@ -222,8 +222,9 @@ const ruleSchema = z.object({
       delete: z.boolean().optional(),
       silent: z.boolean().optional(),
       stop: z.boolean().optional(),
+      paperless: z.boolean().optional(),
     })
-    .refine((a) => a.move || a.archive || a.read || a.flag || a.delete || a.silent, { message: "no_action" }),
+    .refine((a) => a.move || a.archive || a.read || a.flag || a.delete || a.silent || a.paperless, { message: "no_action" }),
 });
 function publicRule(r: rules.RuleRow) {
   return {
@@ -373,15 +374,7 @@ async function domainPicture(domain: string) {
 
 // ---------- PDF ----------
 const fileName = (s: string) => (s || "Mail").replace(/[\\/:*?"<>|\u0000-\u001f]+/g, "_").replace(/\s+/g, " ").trim().slice(0, 80) || "Mail";
-async function pdfOf(m: MessageRow) {
-  const b = await sync.body(m.id);
-  const people = (j: string) => (JSON.parse(j || "[]") as { name: string; address: string }[]).map((p) => (p.name ? `${p.name} <${p.address}>` : p.address)).join(", ");
-  const atts = (JSON.parse(b.attachments || "[]") as sync.Part[]).filter((a) => !a.inline).map((a) => a.name);
-  return mailPdf({
-    subject: m.subject, from: m.from_name ? `${m.from_name} <${m.from_addr}>` : m.from_addr, to: people(m.to_json), cc: people(m.cc_json), date: m.date,
-    text: b.text || (b.html ? htmlToText(b.html) : ""), attachments: atts,
-  });
-}
+const pdfOf = (m: MessageRow) => archive.mailAsPdf(m);
 
 // ---------- undo ----------
 type UndoEntry = { userId: string; until: number; moves?: sync.MoveRecord[]; flags?: { ids: number[]; field: sync.FlagField; on: boolean } };
@@ -1138,6 +1131,7 @@ export const mailRoutes = new Hono<AppEnv>()
         tags: z.array(z.number().int()).max(50).default([]),
         correspondent: z.number().int().nullable().default(null),
         documentType: z.number().int().nullable().default(null),
+        via: z.enum(["manual", "assistant"]).default("manual"),
       })
       .parse(await c.req.json());
     const atts = (JSON.parse((await sync.body(m.id)).attachments || "[]") as sync.Part[]).filter((a) => b.parts.includes(a.part));
@@ -1146,11 +1140,8 @@ export const mailRoutes = new Hono<AppEnv>()
     // One title for one document; with several the file names stay (Paperless makes titles from them).
     const opts = { created: b.created ?? undefined, tags: b.tags, correspondent: b.correspondent, documentType: b.documentType, title: count === 1 ? b.title : undefined };
     const out: { name: string; task: string }[] = [];
-    if (b.pdf) {
-      const name = `${fileName(m.subject)}.pdf`;
-      out.push({ name, ...(await paperless.upload(user.id, { data: await pdfOf(m), name, type: "application/pdf" }, { ...opts, title: count === 1 ? b.title || m.subject : undefined })) });
-    }
-    for (const a of atts) out.push({ name: a.name, ...(await paperless.upload(user.id, { data: await sync.part(m.id, a.part), name: a.name, type: a.type }, opts)) });
+    if (b.pdf) out.push(await archive.send(user.id, m.id, archive.MAIL_PDF, opts, b.via));
+    for (const a of atts) out.push(await archive.send(user.id, m.id, a.part, opts, b.via));
     return c.json({ tasks: out });
   })
 

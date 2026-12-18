@@ -6,6 +6,7 @@ import { api } from "@/lib/api";
 import { errorMessage, useT, type MessageKey } from "@/lib/i18n";
 import { accountName, invalidateMail, useAccounts, useOverview } from "@/lib/mail";
 import { folderName } from "@/components/mail/MailboxNav";
+import { usePaperless } from "@/lib/paperless";
 import { contextMenu, type MenuItem } from "@/components/Menu";
 import { askConfirm } from "@/components/Prompt";
 import { toast } from "@/components/Toast";
@@ -26,6 +27,7 @@ interface Actions {
   delete?: boolean;
   silent?: boolean;
   stop?: boolean;
+  paperless?: boolean;
 }
 export interface Rule {
   id: number;
@@ -73,6 +75,7 @@ function summary(t: ReturnType<typeof useT>["t"], r: RuleDraft, folders: Map<num
     a.move && `${t("rules.act.moveTo")} ${folders.get(a.move) ?? "?"}`,
     a.archive && t("rules.act.archive"),
     a.delete && t("rules.act.delete"),
+    a.paperless && t("rules.act.paperless"),
     a.silent && t("rules.act.silent"),
   ].filter(Boolean);
   return `${cond} → ${acts.join(", ")}`;
@@ -88,9 +91,10 @@ function Editor({ initial, onClose }: { initial: RuleDraft; onClose: () => void 
   const [busy, setBusy] = useState(false);
   const folders = (overview.data?.folders ?? []).filter((f) => f.selectable && !["all", "flagged", "important", "drafts", "sent"].includes(f.role) && (!r.accountId || f.accountId === r.accountId));
   const set = (p: Partial<RuleDraft>) => setR((o) => ({ ...o, ...p }));
+  const paperlessOn = !!usePaperless().data?.configured || !!r.actions.paperless;
   const setA = (p: Partial<Actions>) => setR((o) => ({ ...o, actions: { ...o.actions, ...p } }));
   const cond = (i: number, p: Partial<Condition>) => set({ conditions: r.conditions.map((c, j) => (j === i ? { ...c, ...p } : c)) });
-  const valid = r.conditions.length && r.conditions.every((c) => c.field === "list" || c.value.trim()) && (r.actions.read || r.actions.flag || r.actions.move || r.actions.archive || r.actions.delete || r.actions.silent);
+  const valid = r.conditions.length && r.conditions.every((c) => c.field === "list" || c.value.trim()) && (r.actions.read || r.actions.flag || r.actions.move || r.actions.archive || r.actions.delete || r.actions.silent || r.actions.paperless);
   const save = async () => {
     setBusy(true);
     try {
@@ -194,6 +198,8 @@ function Editor({ initial, onClose }: { initial: RuleDraft; onClose: () => void 
           </div>
           {check(t("rules.act.archive"), r.actions.archive, (archive) => setA({ archive, move: archive ? null : r.actions.move, delete: false }))}
           {check(t("rules.act.delete"), r.actions.delete, (del) => setA({ delete: del, archive: false, move: null }))}
+          {paperlessOn && check(t("rules.act.paperless"), r.actions.paperless, (paperless) => setA({ paperless }))}
+          {paperlessOn && r.actions.paperless && <p className="pb-1 text-[12.5px] leading-snug text-subtle">{t("rules.act.paperlessHint")}</p>}
           {check(t("rules.act.silent"), r.actions.silent, (silent) => setA({ silent }))}
           {check(t("rules.act.stop"), r.actions.stop, (stop) => setA({ stop }))}
           {r.actions.move && !r.accountId && accountList.length > 1 && <p className="pt-1 text-[12.5px] text-subtle">{t("rules.moveHint")}</p>}

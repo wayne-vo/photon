@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import {
-  Archive, ArrowUp, CalendarDays, Check, FolderInput, Mail, MailOpen, PenSquare, Plus, Search, Settings, ShieldAlert, Sparkles, Square, Star, Trash2, Undo2, X, FileText,
+  Archive, ArrowUp, CalendarDays, Check, FolderInput, Mail, MailOpen, PenSquare, Plus, Search, Settings, ShieldAlert, Sparkles, Square, Star, Trash2, Undo2, X, FileText, FileStack,
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { aiStream, textToParagraphs, useAiReady, type StreamEvent } from "@/lib/ai";
@@ -13,6 +13,7 @@ import { contextMenu, copyText } from "@/components/Menu";
 import { toast } from "@/components/Toast";
 import { Button, Spinner, cn } from "@/components/ui";
 import { SenderAvatar } from "@/components/mail/MessageList";
+import { PaperlessProposal, type PaperlessItem, type PaperlessPart } from "@/components/ai/PaperlessProposal";
 
 interface MailRef {
   id: number;
@@ -28,6 +29,7 @@ type Part =
   | { kind: "text"; text: string }
   | { kind: "mails"; title: string; mails: MailRef[] }
   | { kind: "proposal"; title: string; actions: { action: string; ids: number[]; folderId?: number }[]; mails: MailRef[]; state: "open" | "applied" | "dismissed"; undo?: string[] }
+  | PaperlessPart
   | { kind: "draft"; to: string[]; cc: string[]; subject: string; body: string; replyToId: number | null };
 type Item = { role: "user"; text: string } | { role: "assistant"; parts: Part[]; status?: { status: string; detail?: string } | null; error?: unknown; streaming?: boolean };
 
@@ -231,8 +233,9 @@ function DraftCard({ d }: { d: Extract<Part, { kind: "draft" }> }) {
 
 function Status({ s }: { s: { status: string; detail?: string } }) {
   const { t } = useT();
-  const icon = s.status === "search" ? <Search /> : s.status === "calendar" ? <CalendarDays /> : <FileText />;
-  const label = s.status === "search" ? t("ai.status.search") : s.status === "calendar" ? t("ai.status.calendar") : t("ai.status.read");
+  const icon = s.status === "search" ? <Search /> : s.status === "calendar" ? <CalendarDays /> : s.status === "pdfs" ? <FileStack /> : <FileText />;
+  const label =
+    s.status === "search" ? t("ai.status.search") : s.status === "calendar" ? t("ai.status.calendar") : s.status === "pdfs" ? t("ai.status.pdfs", { days: s.detail ?? "30" }) : t("ai.status.read");
   return (
     <div className="flex items-center gap-2 text-[13px] text-subtle [&_svg]:size-3.5">
       {icon}
@@ -255,7 +258,9 @@ function historyOf(items: Item[]) {
           ? `[showed mails ${p.mails.map((m) => m.id).join(", ")}]`
           : p.kind === "proposal"
             ? `[proposal "${p.title}" (${p.actions.map((a) => `${a.action} ${a.ids.join(",")}`).join("; ")}): ${p.state === "applied" ? "the user applied it" : p.state === "dismissed" ? "the user dismissed it" : "not confirmed yet"}]`
-            : `[draft "${p.subject}" prepared]`,
+            : p.kind === "paperless"
+              ? `[Paperless proposal "${p.title}" with ${p.items.length} PDFs (${p.items.map((x) => `mail ${x.mailId} part ${x.part}`).join(", ")}): ${p.state === "applied" ? `the user sent ${p.items.length - (p.off?.length ?? 0)} of them` : p.state === "dismissed" ? "the user dismissed it" : "not confirmed yet"}]`
+              : `[draft "${p.subject}" prepared]`,
     );
     return { role: "assistant" as const, content: notes.join("\n").trim() || "…" };
   });
@@ -326,6 +331,8 @@ export function ClaudePage() {
       else if (e.type === "mails") patchLast((a) => ({ ...a, status: null, parts: [...a.parts, { kind: "mails", title: String(e.title ?? ""), mails: e.mails as MailRef[] }] }));
       else if (e.type === "proposal")
         patchLast((a) => ({ ...a, status: null, parts: [...a.parts, { kind: "proposal", title: String(e.title ?? ""), actions: e.actions as never, mails: e.mails as MailRef[], state: "open" }] }));
+      else if (e.type === "paperless")
+        patchLast((a) => ({ ...a, status: null, parts: [...a.parts, { kind: "paperless", title: String(e.title ?? ""), items: e.items as PaperlessItem[], state: "open" }] }));
       else if (e.type === "draft")
         patchLast((a) => ({
           ...a,
@@ -432,6 +439,12 @@ export function ClaudePage() {
                         </div>
                       ) : p.kind === "proposal" ? (
                         <ProposalCard
+                          key={j}
+                          p={p}
+                          onChange={(np) => setItems((xs) => xs.map((x, k) => (k === i && x.role === "assistant" ? { ...x, parts: x.parts.map((y, l) => (l === j ? np : y)) } : x)))}
+                        />
+                      ) : p.kind === "paperless" ? (
+                        <PaperlessProposal
                           key={j}
                           p={p}
                           onChange={(np) => setItems((xs) => xs.map((x, k) => (k === i && x.role === "assistant" ? { ...x, parts: x.parts.map((y, l) => (l === j ? np : y)) } : x)))}

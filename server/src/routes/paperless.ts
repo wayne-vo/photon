@@ -3,6 +3,7 @@ import { z } from "zod";
 import { requireUser, type AppEnv } from "../auth.js";
 import * as paperless from "../paperless.js";
 import * as send from "../mail/send.js";
+import * as archive from "../mail/archive.js";
 
 const config = z.object({
   tags: z.array(z.number().int()).max(50).optional(),
@@ -35,7 +36,15 @@ export const paperlessRoutes = new Hono<AppEnv>()
   })
   .get("/meta", async (c) => c.json(await paperless.lists(c.get("user").id, c.req.query("fresh") === "1")))
   .get("/documents", async (c) => c.json(await paperless.search(c.get("user").id, c.req.query("q") || "")))
-  .get("/tasks/:id", async (c) => c.json(await paperless.task(c.get("user").id, c.req.param("id"))))
+  .get("/tasks/:id", async (c) => {
+    const user = c.get("user");
+    const id = c.req.param("id");
+    const t = await paperless.task(user.id, id);
+    if (t.state === "done") archive.markDone(user.id, id, t.documentId);
+    // Refused (mostly: Paperless already has it) – not filed by us, may be tried again.
+    if (t.state === "failed" && !/duplicate/i.test(t.message)) archive.markFailed(user.id, id);
+    return c.json(t);
+  })
   /** An archived document becomes an attachment of the mail being written. */
   .post("/attach", async (c) => {
     const user = c.get("user");
