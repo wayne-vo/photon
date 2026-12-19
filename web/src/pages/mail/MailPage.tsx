@@ -608,12 +608,24 @@ export function MailPage() {
       navigate(boxPath(last), { replace: true });
     }
   }, [scopeRaw, pathname, navigate]);
+  // Picking a mailbox changes the scope at once, while the route to its list follows as a transition (react-router
+  // navigates in startTransition). In between, the new mailbox is paired with the old list: that list must not be
+  // remembered for it, nor may a folder of the old mailbox switch the scope back. Both only react to a new list.
+  const rememberedBox = useRef<string | null>(null);
+  const checkBox = useRef<string | null>(box);
+  const seenBox = useRef(box);
+  if (seenBox.current !== box) {
+    seenBox.current = box;
+    checkBox.current = box;
+  }
   useEffect(() => {
     if (restoring.current) {
       if (pathname !== "/") restoring.current = false;
       return;
     }
+    if (rememberedBox.current === box) return;
     if (!boxes && scopeRaw !== null) {
+      rememberedBox.current = box;
       try {
         sessionStorage.setItem("photon.mail.restored", "1");
       } catch {
@@ -623,9 +635,11 @@ export function MailPage() {
     }
   }, [box, boxes, scopeRaw, pathname]);
   useEffect(() => {
-    if (!box.startsWith("folder:") || !scope) return;
+    if (checkBox.current !== box || !box.startsWith("folder:") || !scope) return;
     const f = overviewData?.folders.find((x) => x.id === Number(box.split(":")[1]));
-    if (f && f.accountId !== scope) setScope(f.accountId);
+    if (!f) return;
+    checkBox.current = null;
+    if (f.accountId !== scope) setScope(f.accountId);
   }, [box, scope, overviewData]);
 
   // Stepping between mails replaces the history entry: "back" leads to the list, not through every mail.
