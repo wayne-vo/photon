@@ -3,6 +3,12 @@
 All notable changes to Photon. Versions follow [Semantic Versioning](https://semver.org); images are published as
 `ghcr.io/wayne-vo/photon:<version>`.
 
+## [Unreleased]
+
+### Added
+- Mailboxes in the app sidebar: each opens on its own (only its folders, lists and counters); "All mailboxes" stays as an option. The picked mailbox and the last list in each are remembered.
+- Customisable sidebar (Settings → Sidebar or right click): reorder, hide and show pages and mailboxes; the phone's tab bar follows the order.
+
 ## [0.1.0] – 2026-12-19
 
 The first release.

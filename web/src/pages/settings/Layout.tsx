@@ -1,7 +1,9 @@
 import { NavLink, Navigate, Outlet, useLocation, useNavigate } from "react-router";
-import { BookUser, FileStack, Camera, Filter, Sparkles, ChevronLeft, ChevronRight, Info, KeyRound, LogOut, Mail, Palette, SlidersHorizontal, User, Users } from "lucide-react";
+import { PanelLeft, Layers, BookUser, FileStack, Camera, Filter, Sparkles, ChevronLeft, ChevronRight, Info, KeyRound, LogOut, Mail, Palette, SlidersHorizontal, User, Users } from "lucide-react";
 import { useMe } from "@/lib/api";
 import { useT, type MessageKey } from "@/lib/i18n";
+import { accountName, scopePath, setScope, type MailScope } from "@/lib/mail";
+import { useNavLayout } from "@/lib/navLayout";
 import { MyAvatar, useLogout } from "@/components/Shell";
 import { PageHeader, cn } from "@/components/ui";
 
@@ -17,6 +19,7 @@ function useGroups() {
         { to: "appearance", key: "settings.appearance", icon: Palette, color: "#0ea5e9" },
         { to: "mailboxes", key: "settings.mailboxes", icon: Mail, color: "#3b82f6" },
         { to: "mail", key: "settings.mail", icon: SlidersHorizontal, color: "#0891b2" },
+        { to: "navigation", key: "settings.navigation", icon: PanelLeft, color: "#4f46e5" },
         { to: "rules", key: "settings.rules", icon: Filter, color: "#d68a00" },
         { to: "claude", key: "settings.claude", icon: Sparkles, color: "#c2410c" },
         { to: "dav", key: "settings.dav", icon: BookUser, color: "#0d9488" },
@@ -74,21 +77,48 @@ function Nav({ mobile }: { mobile?: boolean }) {
 }
 
 /** /settings on phones: the "Mehr" menu. On larger screens it jumps to the first section. */
-/** Apps that have no tab of their own on phones. */
+/** Sidebar entries that have no tab of their own on phones (the tabs are the first four, see Settings → Seitenleiste). */
 function PhoneApps() {
   const { t } = useT();
+  const layout = useNavLayout();
+  const navigate = useNavigate();
+  const accounts = layout.entries.flatMap((e) => (e.kind === "account" ? [e.account] : []));
+  const tabKeys = new Set(layout.tabs.map((e) => e.key));
+  const rest = layout.visible.filter((e) => !tabKeys.has(e.key));
+  if (!layout.ready || !rest.length) return null;
+  const pick = (s: MailScope) => {
+    navigate(scopePath(s), { replace: true });
+    setScope(s);
+  };
+  const cls = (i: number) => cn("flex h-14 w-full items-center gap-3 px-4 text-left", i > 0 && "border-t border-line");
   return (
     <div className="overflow-hidden rounded-3xl border border-line bg-surface shadow-card">
-      <NavLink to="/contacts" className="flex h-14 items-center gap-3 px-4">
-        <span className="inline-flex size-7 items-center justify-center rounded-lg bg-[#0d9488] text-white"><BookUser className="size-4" strokeWidth={2.2} /></span>
-        <span className="flex-1 text-[15px] font-semibold">{t("nav.contacts")}</span>
-        <ChevronRight className="size-4 text-subtle" />
-      </NavLink>
-      <NavLink to="/claude" className="flex h-14 items-center gap-3 border-t border-line px-4">
-        <span className="inline-flex size-7 items-center justify-center rounded-lg bg-accent-gradient text-white"><Sparkles className="size-4" strokeWidth={2.2} /></span>
-        <span className="flex-1 text-[15px] font-semibold">{t("nav.claude")}</span>
-        <ChevronRight className="size-4 text-subtle" />
-      </NavLink>
+      {rest.map((e, i) => {
+        if (e.kind === "page") {
+          const Icon = e.page.icon;
+          return (
+            <NavLink key={e.key} to={e.page.to} className={cls(i)}>
+              <span className="inline-flex size-7 items-center justify-center rounded-lg bg-accent-gradient text-white"><Icon className="size-4" strokeWidth={2.2} /></span>
+              <span className="flex-1 text-[15px] font-semibold">{t(e.page.label)}</span>
+              <ChevronRight className="size-4 text-subtle" />
+            </NavLink>
+          );
+        }
+        const a = e.kind === "account" ? e.account : null;
+        return (
+          <button key={e.key} onClick={() => pick(a ? a.id : "all")} className={cls(i)}>
+            {a ? (
+              <span className="inline-flex size-7 items-center justify-center rounded-lg text-[13px] font-bold text-white" style={{ background: a.color }}>
+                {accountName(a, accounts).slice(0, 1).toUpperCase()}
+              </span>
+            ) : (
+              <span className="inline-flex size-7 items-center justify-center rounded-lg bg-accent-gradient text-white"><Layers className="size-4" strokeWidth={2.2} /></span>
+            )}
+            <span className="flex-1 truncate text-[15px] font-semibold">{a ? accountName(a, accounts) : t("mail.allMailboxes")}</span>
+            <ChevronRight className="size-4 text-subtle" />
+          </button>
+        );
+      })}
     </div>
   );
 }

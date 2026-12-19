@@ -68,6 +68,8 @@ export interface Overview {
   accounts: Account[];
   folders: Folder[];
   counts: { inbox: number; vip: number; flagged: number; drafts: number; snoozed: number; today: number };
+  /** Unread mails in each mailbox's inbox (account id → count), whatever mailbox is picked. */
+  unreadByAccount: Record<string, number>;
   outbox: OutboxItem[];
 }
 
@@ -187,13 +189,99 @@ export function useArea(): AreaFilter {
   );
 }
 
+// ---- Picked mailbox (per device) ---------------------------------------------------
+// The app sidebar lists the mailboxes; the mail area then shows only the one picked there (or all of them).
+// The choice and the last list opened in each mailbox are remembered on the device.
+
+export type MailScope = number | "all";
+const SCOPE_KEY = "photon.mail.account";
+const LAST_KEY = "photon.mail.last";
+const scopeListeners = new Set<() => void>();
+function readScope(): MailScope | null {
+  try {
+    const v = localStorage.getItem(SCOPE_KEY);
+    if (v === "all") return "all";
+    const n = Number(v);
+    return v && Number.isInteger(n) && n > 0 ? n : null;
+  } catch {
+    return null;
+  }
+}
+let currentScope = readScope();
+export function setScope(s: MailScope) {
+  if (s === currentScope) return;
+  currentScope = s;
+  try {
+    localStorage.setItem(SCOPE_KEY, String(s));
+  } catch {
+    /* private mode */
+  }
+  scopeListeners.forEach((l) => l());
+}
+/** The stored choice; `null` until the app has picked one (see `useResolveScope`). */
+export function useScopeRaw(): MailScope | null {
+  return useSyncExternalStore(
+    (cb) => {
+      scopeListeners.add(cb);
+      return () => scopeListeners.delete(cb);
+    },
+    () => currentScope,
+  );
+}
+/** The mailbox the mail area shows: an account id, or `null` for all mailboxes. */
+export function useScope(): number | null {
+  const s = useScopeRaw();
+  return typeof s === "number" ? s : null;
+}
+/** Picks a mailbox when none is stored yet, or when the stored one is gone/turned off: the first one. */
+export function useResolveScope(accounts: Account[] | undefined) {
+  const raw = useScopeRaw();
+  useEffect(() => {
+    if (!accounts) return;
+    const on = accounts.filter((a) => a.enabled);
+    if (raw === "all" && on.length > 1) return;
+    if (typeof raw === "number" && on.some((a) => a.id === raw)) return;
+    if (on.length) setScope(on[0].id);
+    else if (raw !== "all") setScope("all");
+  }, [accounts, raw]);
+}
+function readLast(): Record<string, string> {
+  try {
+    return JSON.parse(localStorage.getItem(LAST_KEY) || "{}") as Record<string, string>;
+  } catch {
+    return {};
+  }
+}
+/** Remembers the list open in a mailbox, so coming back (or starting the app) opens it again. */
+export function rememberBox(scope: MailScope | null, box: string) {
+  if (scope === null || box === "search") return;
+  const last = readLast();
+  if (last[String(scope)] === box) return;
+  last[String(scope)] = box;
+  try {
+    localStorage.setItem(LAST_KEY, JSON.stringify(last));
+  } catch {
+    /* ignore */
+  }
+}
+export function lastBox(scope: MailScope | null): string {
+  return (scope !== null && readLast()[String(scope)]) || "inbox";
+}
+/** Where the mail area opens for a mailbox: its last list ("/" is the inbox). */
+export function scopePath(scope: MailScope | null) {
+  const b = lastBox(scope);
+  return b === "inbox" ? "/" : boxPath(b);
+}
+
 // ---- Queries -----------------------------------------------------------------------
 
 export function useOverview() {
   const area = useArea();
+  const scope = useScope();
   return useQuery({
-    queryKey: ["mail", "overview", area],
-    queryFn: () => api<Overview>(`/mail/overview?area=${area}`),
+    queryKey: ["mail", "overview", area, scope],
+    queryFn: () => api<Overview>(`/mail/overview?area=${area}${scope ? `&account=${scope}` : ""}`),
+    placeholderData: (prev) => prev,
     staleTime: 10_000,
   });
 }
@@ -212,11 +300,15 @@ export interface ListParams {
 
 export function useMessageList(p: ListParams) {
   const area = useArea();
+  const scope = useScope();
+  // A folder belongs to one mailbox anyway; everything else (inbox, unread, search, …) follows the pick.
+  const account = p.box.startsWith("folder:") ? null : scope;
   return useInfiniteQuery({
-    queryKey: ["mail", "list", area, p.box, p.q ?? "", p.category ?? "", !!p.unread, p.threads !== false],
+    queryKey: ["mail", "list", area, account, p.box, p.q ?? "", p.category ?? "", !!p.unread, p.threads !== false],
     initialPageParam: 0,
     queryFn: ({ pageParam }) => {
       const s = new URLSearchParams({ box: p.box, area });
+      if (account) s.set("account", String(account));
       if (p.q) s.set("q", p.q);
       if (p.category) s.set("category", p.category);
       if (p.unread) s.set("unread", "1");
