@@ -1,9 +1,10 @@
 import { useState } from "react";
-import { ArrowDown, ArrowUp, Eye, EyeOff, GripVertical, Layers, RotateCcw } from "lucide-react";
+import { ArrowDown, ArrowUp, Eye, EyeOff, GripVertical, Layers, RotateCcw, Shapes } from "lucide-react";
 import { useT } from "@/lib/i18n";
 import { accountName } from "@/lib/mail";
 import { useNavLayout, type NavEntry } from "@/lib/navLayout";
 import { contextMenu } from "@/components/Menu";
+import { AccountIcon, openIconPicker } from "@/components/mail/AccountIcon";
 import { Badge, Button, Card, PageHeader, Spinner, cn } from "@/components/ui";
 
 /** Settings → Seitenleiste: order the sidebar (and the phone's tabs), hide and show entries. */
@@ -25,11 +26,7 @@ export function NavigationPage() {
     }
     if (e.kind === "account")
       return {
-        icon: (
-          <span className="inline-flex size-[20px] items-center justify-center rounded-full text-[11px] font-bold text-white" style={{ background: e.account.color }}>
-            {accountName(e.account, accounts).slice(0, 1).toUpperCase()}
-          </span>
-        ),
+        icon: <AccountIcon account={e.account} className="size-[18px]" />,
         label: accountName(e.account, accounts),
         hint: `${t("navLayout.mailbox")} · ${e.account.email}`,
       };
@@ -47,6 +44,7 @@ export function NavigationPage() {
             { label: t("navLayout.bottom"), icon: <ArrowDown />, disabled: i === list.length - 1, onClick: () => layout.toLast(e.key) },
           ]
         : []),
+      ...(e.kind === "account" ? [{ label: t("accountIcon.change"), icon: <Shapes />, separator: true, onClick: () => openIconPicker(e.account) }] : []),
       e.hidden
         ? { label: t("navLayout.show"), icon: <Eye />, separator: !e.hidden, onClick: () => layout.setHidden(e.key, false) }
         : { label: t("navLayout.hide"), icon: <EyeOff />, separator: true, onClick: () => layout.setHidden(e.key, true) },
@@ -91,7 +89,17 @@ export function NavigationPage() {
         style={menu.style}
       >
         {!e.hidden && <GripVertical className="hidden size-4 shrink-0 cursor-grab text-subtle md:block" aria-label={t("navLayout.drag")} />}
-        <span className={cn("inline-flex size-8 shrink-0 items-center justify-center rounded-lg bg-surface-2", e.hidden && "opacity-60")}>{l.icon}</span>
+        {e.kind === "account" ? (
+          <button
+            onClick={() => openIconPicker(e.account)}
+            title={t("accountIcon.change")}
+            className={cn("inline-flex size-8 shrink-0 items-center justify-center rounded-lg bg-surface-2 ring-accent transition hover:ring-2", e.hidden && "opacity-60")}
+          >
+            {l.icon}
+          </button>
+        ) : (
+          <span className={cn("inline-flex size-8 shrink-0 items-center justify-center rounded-lg bg-surface-2", e.hidden && "opacity-60")}>{l.icon}</span>
+        )}
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
             <span className="truncate text-[15px] font-semibold">{l.label}</span>

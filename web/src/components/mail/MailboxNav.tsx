@@ -3,7 +3,7 @@ import { NavLink, useNavigate } from "react-router";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle, Archive, CalendarClock, ChevronDown, ChevronRight, Clock, File, FileText, Flag, Folder, FolderPlus, Inbox,
-  Layers, Mail, MailOpen, Newspaper, Paperclip, Pencil, Receipt, RefreshCw, Send, Settings, ShieldAlert, Star, Sun, Trash2, Eraser, EyeOff,
+  Layers, Mail, Shapes, MailOpen, Newspaper, Paperclip, Pencil, Receipt, RefreshCw, Send, Settings, ShieldAlert, Star, Sun, Trash2, Eraser, EyeOff,
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { errorMessage, useT, type MessageKey } from "@/lib/i18n";
@@ -14,6 +14,7 @@ import {
 import { contextMenu, type MenuItem } from "@/components/Menu";
 import { useOfflineQueue } from "@/lib/offlineOutbox";
 import { useOrderedAccounts } from "@/lib/navLayout";
+import { AccountIcon, openIconPicker } from "./AccountIcon";
 import { askConfirm, askText } from "@/components/Prompt";
 import { toast } from "@/components/Toast";
 import { cn } from "@/components/ui";
@@ -128,6 +129,7 @@ export function accountMenuItems({ qc, t, navigate, account, all, onNewFolder }:
     { label: t("common.refresh"), icon: <RefreshCw />, onClick: () => void refresh(qc, t, { accountId: account.id }) },
     { label: t("menu.markAllRead"), icon: <MailOpen />, onClick: () => void markBoxRead(qc, t, `inbox:${account.id}`, "all") },
     { label: t("common.rename"), icon: <Pencil />, separator: true, onClick: () => void renameAccount(qc, t, account, all) },
+    { label: t("accountIcon.change"), icon: <Shapes />, onClick: () => openIconPicker(account) },
     ...(onNewFolder ? [{ label: t("mail.folder.new"), icon: <FolderPlus />, onClick: () => onNewFolder(account) }] : []),
     { label: t("menu.mailboxSettings"), icon: <Settings />, separator: true, onClick: () => navigate(`/settings/mailboxes?edit=${account.id}`) },
     {
@@ -160,7 +162,7 @@ function ScopeChips({ accounts, scope, onNavigate }: { accounts: Account[]; scop
     <div className="no-scrollbar -mx-1 mb-4 flex gap-2 overflow-x-auto px-1 md:hidden">
       {accounts.map((a) => (
         <button key={a.id} onClick={() => pick(a.id)} className={chip(scope === a.id)} {...contextMenu(() => accountMenuItems({ qc, t, navigate, account: a, all: accounts }))}>
-          <span className="size-2.5 rounded-full" style={{ background: a.color }} />
+          <AccountIcon account={a} className="size-4" />
           {accountName(a, accounts)}
           {!!unread[a.id] && <span className="text-[12.5px] text-subtle tabular-nums">{unread[a.id]}</span>}
         </button>
@@ -285,7 +287,7 @@ function AccountSection({ account, folders, onNavigate, onNewFolder, solo }: {
     <div className={solo ? "" : "mt-4"}>
       <div className="group flex items-center gap-1 px-1" {...headCtx}>
         <button onClick={toggle} title={account.email} className={cn("flex min-w-0 flex-1 items-center gap-2 rounded-lg px-1.5 py-1 text-left", solo && "cursor-default")}>
-          <span className="size-2.5 shrink-0 rounded-full" style={{ background: account.color }} />
+          <AccountIcon account={account} className="size-4 text-muted" />
           <span className="min-w-0 flex-1 truncate text-[13.5px] font-bold text-muted">{name}</span>
           {account.state === "error" && <AlertTriangle className="size-3.5 shrink-0 text-warning" />}
           {!solo && (open ? <ChevronDown className="size-3.5 text-subtle" /> : <ChevronRight className="size-3.5 text-subtle" />)}

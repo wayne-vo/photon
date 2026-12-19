@@ -6,9 +6,10 @@ import { closeDialog, useDialog } from "@/lib/dialogs";
 import { usePref } from "@/lib/prefs";
 import { api, useMe } from "@/lib/api";
 import { useT } from "@/lib/i18n";
-import { accountName, scopePath, setScope, useMailEvents, useOverview, useResolveScope, useScope, useScopeRaw, type Account, type MailScope } from "@/lib/mail";
+import { accountName, scopePath, setScope, useMailEvents, useOverview, useResolveScope, useScope, useScopeRaw, type MailScope } from "@/lib/mail";
 import { useNavLayout } from "@/lib/navLayout";
 import { accountMenuItems } from "./mail/MailboxNav";
+import { AccountIcon, IconPickerHost } from "./mail/AccountIcon";
 import { contextMenu, type MenuItem } from "./Menu";
 import { trackVisibility } from "@/lib/push";
 import { Composer } from "./mail/Composer";
@@ -175,15 +176,6 @@ function usePickScope() {
   };
 }
 
-/** Square mark for a mailbox: a coloured initial (tabs, narrow sidebar). */
-function AccountMark({ a, all, className }: { a: Account; all: Account[]; className?: string }) {
-  return (
-    <span className={cn("inline-flex size-6 shrink-0 items-center justify-center rounded-full text-[11.5px] font-bold text-white", className)} style={{ background: a.color }}>
-      {accountName(a, all).slice(0, 1).toUpperCase()}
-    </span>
-  );
-}
-
 function Sidebar() {
   const { t } = useT();
   const { pathname } = useLocation();
@@ -266,8 +258,7 @@ function Sidebar() {
                   {...contextMenu(() => [...accountMenuItems({ qc, t, navigate, account: a, all: accounts }), ...entryMenu(e.key)])}
                 >
                   <span className="relative inline-flex size-[20px] shrink-0 items-center justify-center">
-                    <AccountMark a={a} all={accounts} className={cn("size-[22px]", wide && "lg:hidden")} />
-                    <span className={cn("hidden size-2.5 rounded-full", wide && "lg:inline-block")} style={{ background: a.color }} />
+                    <AccountIcon account={a} className="size-[20px]" />
                     {!!unread[a.id] && <span className={cn("absolute -top-1 -right-1.5 size-2 rounded-full bg-accent ring-2 ring-side", wide && "lg:hidden")} />}
                   </span>
                   <span className={cn("min-w-0 flex-1 truncate text-left", label)}>{name}</span>
@@ -360,7 +351,9 @@ function TabBar() {
     return (
       <button key={e.key} onClick={() => pickScope(a.id)} className={cls(on)} aria-current={on ? "true" : undefined}>
         <span className="press inline-flex size-[24px] items-center justify-center">
-          <AccountMark key={String(on)} a={a} all={accounts} className={cn("size-[22px]", on ? "animate-pop ring-2 ring-accent ring-offset-1 ring-offset-bg" : "opacity-80")} />
+          <span key={String(on)} className={cn("inline-flex", on && "animate-pop")}>
+            <AccountIcon account={a} className="size-[24px]" strokeWidth={2} />
+          </span>
         </span>
         <span className="max-w-full truncate px-0.5">{accountName(a, accounts)}</span>
       </button>
@@ -525,6 +518,7 @@ export function Shell() {
       <PaperlessGate />
       <SenderCardHost />
       <PromptHost />
+      <IconPickerHost />
     </div>
   );
 }

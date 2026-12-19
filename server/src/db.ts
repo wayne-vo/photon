@@ -414,6 +414,8 @@ const migrations: string[] = [
     PRIMARY KEY (user_id, value)
   );
   `,
+  // 12: symbol of a mailbox in the sidebar ('' = chosen from the provider)
+  `ALTER TABLE accounts ADD COLUMN icon TEXT NOT NULL DEFAULT '';`,
 ];
 
 function migrate() {

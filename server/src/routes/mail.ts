@@ -101,6 +101,7 @@ function publicAccount(a: AccountRow) {
     name: a.name,
     label: a.label,
     color: a.color,
+    icon: a.icon ?? "",
     provider: a.provider,
     area: a.area,
     enabled: !!a.enabled,
@@ -590,6 +591,7 @@ export const mailRoutes = new Hono<AppEnv>()
         name: z.string().trim().max(120).optional(),
         label: z.string().trim().max(60).optional(),
         color: colorSchema.optional(),
+        icon: z.string().max(30).regex(/^[a-z0-9-]*$/).optional(),
         area: area.optional(),
         signature: z.string().max(400000).optional(),
         enabled: z.boolean().optional(),
@@ -618,9 +620,9 @@ export const mailRoutes = new Hono<AppEnv>()
     }
     run(
       `UPDATE accounts SET name = COALESCE(?, name), label = COALESCE(?, label), color = COALESCE(?, color), area = COALESCE(?, area),
-       signature = COALESCE(?, signature), enabled = COALESCE(?, enabled), notify = COALESCE(?, notify) WHERE id = ?`,
+       signature = COALESCE(?, signature), enabled = COALESCE(?, enabled), notify = COALESCE(?, notify), icon = COALESCE(?, icon) WHERE id = ?`,
       b.name ?? null, b.label ?? null, b.color ?? null, b.area ?? null, b.signature ?? null,
-      b.enabled === undefined ? null : b.enabled ? 1 : 0, b.notify === undefined ? null : b.notify ? 1 : 0, a.id,
+      b.enabled === undefined ? null : b.enabled ? 1 : 0, b.notify === undefined ? null : b.notify ? 1 : 0, b.icon ?? null, a.id,
     );
     if (b.name !== undefined) run("UPDATE identities SET name = ? WHERE account_id = ? AND lower(email) = lower(?)", b.name, a.id, a.email);
     if (b.enabled === false) await sync.stopAccount(a.id);
