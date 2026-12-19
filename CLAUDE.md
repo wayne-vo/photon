@@ -51,6 +51,18 @@ Intersphere (wayne-vo/intersphere); the mail ideas come from Stephan Baartz's "P
     Unattended runs tell Claude not to ask back; with `auto_apply` the assistant's proposals are executed on the server
     (`executeProposal`, Paperless via `archive.send`; folders only deleted when empty) – the one place where Claude acts
     without a confirmation, and only because the user switched it on for that automation. Push with the summary when done.
+  - Remote access (MCP, `mcp/`): `server.ts` serves MCP over Streamable HTTP at `/mcp` (stateless JSON-RPC, no SSE stream,
+    Bearer tokens only, no cookies/CSRF), the OAuth endpoints (`/.well-known/oauth-protected-resource[/mcp]`,
+    `/.well-known/oauth-authorization-server`, `/oauth/register` (RFC 7591, public clients), `/oauth/token`, `/oauth/revoke`)
+    and the settings API `/api/mcp` (connections, keys, log, consent). `auth.ts`: PKCE S256 only, codes 5 min single use,
+    access tokens 1 h, rotating refresh tokens 60 days, access keys (`pho_key_…`) without expiry; all stored as sha256.
+    Tables `mcp_clients`, `mcp_codes`, `mcp_grants` (one connection with its `scopes`), `mcp_tokens`, `mcp_log`.
+    Scopes: `read` (always), `organize`, `paperless`, `send`; `tools/list` only shows what the connection may use.
+    `tools.ts` reuses the assistant's helpers from `ai/features.ts` (searchMail, mailboxStats, cleanProposal,
+    executeProposal, findPdfs, paperlessItems) – but here changes happen right away. Never over MCP: deleting for good
+    (mails already in the trash are left alone), deleting non-empty folders; `send_mail` waits 30 s in the outbox.
+    The consent page is the SPA route `/oauth/authorize` (`pages/OAuthConsent.tsx`, outside the Shell; signs in first if
+    needed); Settings → Fernzugriff is `pages/settings/Remote.tsx`. New assistant tools: think whether they belong in MCP too.
   - Every query is scoped to the signed-in user (accounts.user_id). Senders: `identities` per mailbox (the mailbox address itself + aliases, one default). Areas (`private`/`work`) still exist in the database and API, but the switch was removed from the app on the owner's wish – the client always asks for `all`.
   - Avatars live in their own table (`avatars`), `users.avatar_version` busts caches; `/api/avatars/:id?v=`.
 - `web/` – React 19 + Vite + Tailwind 4 + TanStack Query + react-router 7.

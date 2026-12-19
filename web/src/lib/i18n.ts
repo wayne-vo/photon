@@ -4,12 +4,14 @@ import { mailDe, mailEn } from "./i18n-mail";
 import { extraDe, extraEn } from "./i18n-extra";
 import { aiDe, aiEn } from "./i18n-ai";
 import { servicesDe, servicesEn } from "./i18n-services";
+import { remoteDe, remoteEn } from "./i18n-remote";
 
 const de = {
   ...mailDe,
   ...extraDe,
   ...aiDe,
   ...servicesDe,
+  ...remoteDe,
   "app.name": "Photon",
   "app.tagline": "Alle Postfächer an einem Ort.",
 
@@ -208,6 +210,7 @@ const en: Record<MessageKey, string> = {
   ...extraEn,
   ...aiEn,
   ...servicesEn,
+  ...remoteEn,
   "app.name": "Photon",
   "app.tagline": "All your mailboxes in one place.",
 
