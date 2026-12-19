@@ -197,7 +197,8 @@ export function useArea(): AreaFilter {
 
 export type MailScope = number | "all";
 const SCOPE_KEY = "photon.mail.account";
-const LAST_KEY = "photon.mail.last";
+// v2: the first version could store a folder of another mailbox (see MailPage), which made that mailbox unreachable.
+const LAST_KEY = "photon.mail.last2";
 const scopeListeners = new Set<() => void>();
 function readScope(): MailScope | null {
   try {

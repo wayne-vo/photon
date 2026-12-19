@@ -11,6 +11,10 @@ All notable changes to Photon. Versions follow [Semantic Versioning](https://sem
 - An empty mail list shows one of 30 quotes about calm (Seneca, Laozi, Goethe, Thoreau, …), picked at random each
   time, instead of a bare "No mail"
 
+### Fixed
+- Computer/iPad: picking another mailbox in the sidebar while a folder was open jumped straight back to the old
+  mailbox, and that mailbox could stay unreachable from the sidebar
+
 ## [0.1.1] – 2026-12-19
 
 ### Changed
