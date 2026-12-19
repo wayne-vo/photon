@@ -20,6 +20,8 @@ All notable changes to Photon. Versions follow [Semantic Versioning](https://sem
   time, instead of a bare "No mail"
 
 ### Fixed
+- Claude assistant: the next message in a chat could fail with "Invalid signature in thinking block" – Claude's
+  thinking from earlier turns is no longer sent back (existing chats are cleaned when they go on)
 - Claude assistant could stop silently after "I'll look at your folders first": long answers were cut off and the turn
   ended without a word, and Claude forgot its own tool work between messages
 - Computer/iPad: picking another mailbox in the sidebar while a folder was open jumped straight back to the old

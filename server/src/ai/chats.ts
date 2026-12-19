@@ -81,8 +81,20 @@ export function apply(item: Extract<Item, { role: "assistant" }>, e: AssistantEv
   }
 }
 
+/**
+ * Thinking blocks from earlier turns go. Their signature is bound to the exact conversation before them, and that
+ * changes once old tool results are shortened (API: "Invalid signature … bound to a different conversation").
+ * The API does not need them from finished turns, only inside the turn that is running.
+ */
+function withoutThinking(msgs: Msg[]): Msg[] {
+  return msgs
+    .map((m) => (Array.isArray(m.content) ? { ...m, content: m.content.filter((b) => b.type !== "thinking" && b.type !== "redacted_thinking") } : m))
+    .filter((m) => typeof m.content === "string" || m.content.length > 0);
+}
+
 /** Keeps the stored conversation small: long tool results of earlier turns are shortened, very old turns dropped. */
 function compact(msgs: Msg[]) {
+  msgs = withoutThinking(msgs);
   // A conversation must not end with a tool call that has no result (stopped in between).
   while (msgs.length) {
     const last = msgs.at(-1)!;
@@ -154,7 +166,8 @@ export function send(userId: string, id: string, text: string, box?: string) {
   if (runs.has(id)) throw new AiError("ai_busy", 409);
   if ([...runs.values()].filter((r) => r.userId === userId).length >= 3) throw new AiError("ai_busy", 429);
   const items = JSON.parse(c.items) as Item[];
-  const api = JSON.parse(c.api) as Msg[];
+  // Chats stored before the fix above may still hold thinking blocks: clean them when the chat goes on.
+  const api = withoutThinking(JSON.parse(c.api) as Msg[]);
   const t = Date.now();
   items.push({ role: "user", text, at: t });
   const turn: Extract<Item, { role: "assistant" }> = { role: "assistant", parts: [], at: t };
