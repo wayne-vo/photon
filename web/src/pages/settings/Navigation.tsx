@@ -15,7 +15,8 @@ export function NavigationPage() {
   const [over, setOver] = useState<string | null>(null);
   if (!layout.ready) return <Spinner />;
   const accounts = layout.entries.flatMap((e) => (e.kind === "account" ? [e.account] : []));
-  const visible = layout.entries.filter((e) => !e.hidden);
+  const pages = layout.pages;
+  const boxes = layout.boxes;
   const hidden = layout.entries.filter((e) => e.hidden);
   const tabKeys = new Set(layout.tabs.map((e) => e.key));
 
@@ -63,14 +64,14 @@ export function NavigationPage() {
           setOver(null);
         }}
         onDragOver={(ev) => {
-          if (!dragging || e.hidden || dragging === e.key) return;
+          if (!dragging || e.hidden || dragging === e.key || !list.some((x) => x.key === dragging)) return;
           ev.preventDefault();
           setOver(e.key);
         }}
         onDragLeave={() => setOver((o) => (o === e.key ? null : o))}
         onDrop={(ev) => {
           ev.preventDefault();
-          if (!dragging || dragging === e.key) return;
+          if (!dragging || dragging === e.key || !list.some((x) => x.key === dragging)) return;
           // Dropped on a row further down → after it; further up → before it.
           const from = list.findIndex((x) => x.key === dragging);
           const before = from < i ? (list[i + 1]?.key ?? null) : e.key;
@@ -133,8 +134,15 @@ export function NavigationPage() {
       <PageHeader title={t("settings.navigation")} subtitle={t("navLayout.intro")} />
       <section>
         <div className="mb-2 px-1 text-[12px] font-bold tracking-[0.1em] text-subtle uppercase">{t("navLayout.visible")}</div>
-        <Card className="overflow-hidden p-0">{visible.map((e, i) => row(e, i, visible))}</Card>
+        <Card className="overflow-hidden p-0">{pages.map((e, i) => row(e, i, pages))}</Card>
       </section>
+      {boxes.length > 0 && (
+        <section>
+          <div className="mb-2 px-1 text-[12px] font-bold tracking-[0.1em] text-subtle uppercase">{t("navLayout.boxes")}</div>
+          <Card className="overflow-hidden p-0">{boxes.map((e, i) => row(e, i, boxes))}</Card>
+          <p className="mt-2 px-1 text-[12.5px] text-subtle">{t("navLayout.boxesHint")}</p>
+        </section>
+      )}
       <section>
         <div className="mb-2 px-1 text-[12px] font-bold tracking-[0.1em] text-subtle uppercase">{t("navLayout.hidden")}</div>
         {hidden.length ? (

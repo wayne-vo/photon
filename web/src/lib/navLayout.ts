@@ -7,7 +7,8 @@ import { usePref } from "./prefs";
 /**
  * The app sidebar (and the phone's tab bar) as the user arranged it: pages, mailboxes and "All mailboxes"
  * in one list, each movable and hideable. Stored as a preference, so every device shows the same order.
- * The phone's tab bar takes the first four visible entries; the rest sit under "Mehr".
+ * The sidebar shows the pages; the mailboxes hang under "Mail" (a group that folds). The phone's tab bar takes the
+ * first four visible pages – its "Mail" tab shows the picked mailbox – the rest sit under "Mehr".
  */
 
 export interface PageDef {
@@ -80,37 +81,52 @@ export function useNavLayout() {
   const save = (order: string[], hidden: string[]) => setStored({ order, hidden });
   const keys = entries.map((e) => e.key);
   const hiddenKeys = entries.filter((e) => e.hidden).map((e) => e.key);
+  const isBox = (k: string) => k === "all" || k.startsWith("acct:");
+  /** Entries move among their own kind: pages among pages, mailboxes among the mailboxes under "Mail". */
+  const siblings = (key: string, withHidden = false) =>
+    entries.filter((e) => isBox(e.key) === isBox(key) && (withHidden || !e.hidden || e.key === key)).map((e) => e.key);
+  /** Writes a new order for one kind back into the whole list (the other kind keeps its places). */
+  const place = (key: string, sib: string[]) => {
+    const order = [...keys];
+    const slots = order.map((k, i) => (isBox(k) === isBox(key) ? i : -1)).filter((i) => i >= 0);
+    const all = [...sib, ...siblings(key, true).filter((k) => !sib.includes(k))];
+    slots.forEach((slot, i) => (order[slot] = all[i]));
+    save(order, hiddenKeys);
+  };
+  const pages = visible.filter((e) => e.kind === "page");
   return {
     ready: ready && !!overview.data,
     entries,
     visible,
-    /** The phone's tabs: the first four visible entries ("All mailboxes" stays in the list). */
-    tabs: visible.filter((e) => e.kind !== "all").slice(0, TAB_COUNT),
+    /** Top-level entries of the sidebar (pages; the mailboxes hang under "Mail"). */
+    pages,
+    /** Mailboxes (and "All mailboxes") shown under "Mail". */
+    boxes: visible.filter((e) => e.kind !== "page"),
+    /** The phone's tabs: the first four visible pages ("Mail" shows the picked mailbox there). */
+    tabs: pages.slice(0, TAB_COUNT),
     customised: !!stored.order || !!stored.hidden?.length,
-    /** Moves an entry up (-1) or down (+1) among the visible ones (hidden ones keep their place). */
+    siblings,
+    /** Moves an entry up (-1) or down (+1) among its visible siblings. */
     move(key: string, dir: -1 | 1) {
-      const vis = entries.filter((e) => !e.hidden || e.key === key).map((e) => e.key);
-      const i = vis.indexOf(key);
+      const sib = siblings(key);
+      const i = sib.indexOf(key);
       const j = i + dir;
-      if (i < 0 || j < 0 || j >= vis.length) return;
-      const order = [...keys];
-      const a = order.indexOf(vis[i]);
-      const b = order.indexOf(vis[j]);
-      [order[a], order[b]] = [order[b], order[a]];
-      save(order, hiddenKeys);
+      if (i < 0 || j < 0 || j >= sib.length) return;
+      [sib[i], sib[j]] = [sib[j], sib[i]];
+      place(key, sib);
     },
-    /** Puts an entry before another one (drag and drop), or at the end. */
+    /** Puts an entry before a sibling (drag and drop), or at the end. */
     moveBefore(key: string, before: string | null) {
-      const order = keys.filter((k) => k !== key);
-      const at = before ? order.indexOf(before) : -1;
-      order.splice(at < 0 ? order.length : at, 0, key);
-      save(order, hiddenKeys);
+      const sib = siblings(key).filter((k) => k !== key);
+      const at = before ? sib.indexOf(before) : -1;
+      sib.splice(at < 0 ? sib.length : at, 0, key);
+      place(key, sib);
     },
     toFirst(key: string) {
-      save([key, ...keys.filter((k) => k !== key)], hiddenKeys);
+      place(key, [key, ...siblings(key).filter((k) => k !== key)]);
     },
     toLast(key: string) {
-      save([...keys.filter((k) => k !== key), key], hiddenKeys);
+      place(key, [...siblings(key).filter((k) => k !== key), key]);
     },
     setHidden(key: string, hide: boolean) {
       save(keys, hide ? [...new Set([...hiddenKeys, key])] : hiddenKeys.filter((k) => k !== key));

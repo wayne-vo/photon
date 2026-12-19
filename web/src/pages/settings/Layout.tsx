@@ -1,10 +1,8 @@
 import { NavLink, Navigate, Outlet, useLocation, useNavigate } from "react-router";
-import { PanelLeft, Layers, BookUser, FileStack, Camera, Filter, Sparkles, ChevronLeft, ChevronRight, Info, KeyRound, LogOut, Mail, Palette, SlidersHorizontal, User, Users } from "lucide-react";
+import { PanelLeft, BookUser, FileStack, Camera, Filter, Sparkles, ChevronLeft, ChevronRight, Info, KeyRound, LogOut, Mail, Palette, SlidersHorizontal, User, Users } from "lucide-react";
 import { useMe } from "@/lib/api";
 import { useT, type MessageKey } from "@/lib/i18n";
-import { accountName, scopePath, setScope, type MailScope } from "@/lib/mail";
 import { useNavLayout } from "@/lib/navLayout";
-import { AccountIcon } from "@/components/mail/AccountIcon";
 import { MyAvatar, useLogout } from "@/components/Shell";
 import { PageHeader, cn } from "@/components/ui";
 
@@ -82,15 +80,9 @@ function Nav({ mobile }: { mobile?: boolean }) {
 function PhoneApps() {
   const { t } = useT();
   const layout = useNavLayout();
-  const navigate = useNavigate();
-  const accounts = layout.entries.flatMap((e) => (e.kind === "account" ? [e.account] : []));
   const tabKeys = new Set(layout.tabs.map((e) => e.key));
-  const rest = layout.visible.filter((e) => !tabKeys.has(e.key));
+  const rest = layout.pages.filter((e) => !tabKeys.has(e.key));
   if (!layout.ready || !rest.length) return null;
-  const pick = (s: MailScope) => {
-    navigate(scopePath(s), { replace: true });
-    setScope(s);
-  };
   const cls = (i: number) => cn("flex h-14 w-full items-center gap-3 px-4 text-left", i > 0 && "border-t border-line");
   return (
     <div className="overflow-hidden rounded-3xl border border-line bg-surface shadow-card">
@@ -105,18 +97,7 @@ function PhoneApps() {
             </NavLink>
           );
         }
-        const a = e.kind === "account" ? e.account : null;
-        return (
-          <button key={e.key} onClick={() => pick(a ? a.id : "all")} className={cls(i)}>
-            {a ? (
-              <span className="inline-flex size-7 items-center justify-center rounded-lg bg-accent-gradient text-white"><AccountIcon account={a} className="size-4" strokeWidth={2.2} /></span>
-            ) : (
-              <span className="inline-flex size-7 items-center justify-center rounded-lg bg-accent-gradient text-white"><Layers className="size-4" strokeWidth={2.2} /></span>
-            )}
-            <span className="flex-1 truncate text-[15px] font-semibold">{a ? accountName(a, accounts) : t("mail.allMailboxes")}</span>
-            <ChevronRight className="size-4 text-subtle" />
-          </button>
-        );
+        return null;
       })}
     </div>
   );
