@@ -465,6 +465,21 @@ export function Shell() {
   useMailEvents();
   const navigate = useNavigate();
   const { t } = useT();
+  // A Claude chat finished while another page was open: say so, with a way back to it.
+  useEffect(() => {
+    const on = (e: Event) => {
+      const d = (e as CustomEvent<{ id: string; title: string; state: string }>).detail;
+      const bad = d.state === "error" || d.state === "interrupted";
+      toast({
+        text: t(bad ? "ai.chats.failed" : "ai.chats.done", { title: d.title || t("ai.chats.untitled") }),
+        tone: bad ? "danger" : "info",
+        ms: 8000,
+        action: { label: t("ai.chats.open"), run: () => navigate(`/claude/${d.id}`) },
+      });
+    };
+    window.addEventListener("photon:chat-done", on);
+    return () => window.removeEventListener("photon:chat-done", on);
+  }, [t, navigate]);
   // Start page "Heute" (setting): once per app start, only when opening the plain address.
   const [startPage, , prefsReady] = usePref<"mail" | "today">("startPage", "mail");
   useEffect(() => {

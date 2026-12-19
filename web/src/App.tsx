@@ -74,6 +74,7 @@ export function App() {
             <Route path="tasks" element={<TasksPage />} />
             <Route path="today" element={<TodayPage />} />
             <Route path="claude" element={<ClaudePage />} />
+            <Route path="claude/:id" element={<ClaudePage />} />
             <Route path="newsletters" element={<NewslettersPage />} />
             <Route path="settings" element={<SettingsLayout />}>
               <Route index element={<SettingsIndex />} />

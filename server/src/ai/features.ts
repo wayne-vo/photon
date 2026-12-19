@@ -6,6 +6,7 @@ import { AiError, cached, complete, store, stream, structured, type Block, type 
 import { line, mailText, persona, row, rows, styleHint, threadText } from "./context.js";
 import * as archive from "../mail/archive.js";
 import * as paperless from "../paperless.js";
+import * as sync from "../mail/sync.js";
 
 // ---- summary + reply ideas -------------------------------------------------------------------------
 
@@ -211,7 +212,7 @@ ${styleHint(userId)}${subjectRule}${sig}`,
 // ---- assistant ----------------------------------------------------------------------------------------
 
 export interface AssistantEvent {
-  type: "text" | "status" | "mails" | "proposal" | "paperless" | "draft" | "done" | "error";
+  type: "text" | "step" | "phase" | "notice" | "ping" | "mails" | "proposal" | "paperless" | "draft" | "done" | "error";
   [k: string]: unknown;
 }
 
@@ -304,6 +305,8 @@ function calendar(userId: string, a: { from?: string; to?: string }) {
   return events + tasks;
 }
 
+const ACTIONS_ALL = ["archive", "delete", "seen", "unseen", "flag", "unflag", "move", "spam", "create_folder", "delete_folder"] as const;
+
 const TOOLS: Tool[] = [
   {
     name: "search_mail",
@@ -331,6 +334,17 @@ const TOOLS: Tool[] = [
     input_schema: { type: "object", properties: {} },
   },
   {
+    name: "mailbox_stats",
+    description:
+      "Overview of all folders (or one with folderId): ids, mailbox, how many mails are cached in Photon and on the server, unread, date range and the main senders. Start here for any clean-up or reorganisation.",
+    input_schema: { type: "object", properties: { folderId: { type: "integer", description: "Only this folder, with more senders" } } },
+  },
+  {
+    name: "load_older",
+    description: "Fetch older mails of a folder from the server into Photon (one batch per call), so they can be searched and moved.",
+    input_schema: { type: "object", properties: { folderId: { type: "integer" } }, required: ["folderId"] },
+  },
+  {
     name: "calendar_events",
     description: "The user's calendar events in a time range (ISO dates) and their open tasks due by then. Default: the next 7 days.",
     input_schema: { type: "object", properties: { from: { type: "string" }, to: { type: "string" } } },
@@ -343,21 +357,37 @@ const TOOLS: Tool[] = [
   {
     name: "propose_actions",
     description:
-      "Propose changes to mails (archive, delete, mark read/unread, flag, move, spam). Nothing happens until the user confirms in the app. Use it for every change the user asks for; never claim a change was made.",
+      "Propose changes: to mails (archive, delete, mark read/unread, flag, move, spam) and to folders (create_folder, delete_folder). Nothing happens until the user confirms in the app. Use it for every change the user asks for; never claim a change was made. Select mails by ids and/or a match selector (resolved by Photon, up to 2000 mails per action).",
     input_schema: {
       type: "object",
       properties: {
-        title: { type: "string", description: "Short description, e.g. 'Archive 12 shipping notices'" },
+        title: { type: "string", description: "Short description, e.g. 'Move 120 invoices to Rechnungen'" },
         actions: {
           type: "array",
           items: {
             type: "object",
             properties: {
-              action: { type: "string", enum: ["archive", "delete", "seen", "unseen", "flag", "unflag", "move", "spam"] },
+              action: { type: "string", enum: [...ACTIONS_ALL] },
               ids: { type: "array", items: { type: "integer" } },
-              folderId: { type: "integer", description: "Target folder for move" },
+              match: {
+                type: "object",
+                description: "Selector instead of (or in addition to) ids",
+                properties: {
+                  folderId: { type: "integer", description: "Only mails in this folder" },
+                  from: { type: "string", description: "Part of sender name or address" },
+                  subject: { type: "string", description: "Part of the subject" },
+                  after: { type: "string", description: "ISO date" },
+                  before: { type: "string", description: "ISO date" },
+                  unread: { type: "boolean" },
+                  read: { type: "boolean" },
+                },
+              },
+              folderId: { type: "integer", description: "move: target folder; delete_folder: the folder" },
+              newFolder: { type: "string", description: "move: name of a new top-level folder to create and move into (with accountId)" },
+              accountId: { type: "integer", description: "create_folder / newFolder: the mailbox" },
+              name: { type: "string", description: "create_folder: folder name (top level)" },
             },
-            required: ["action", "ids"],
+            required: ["action"],
           },
         },
       },
@@ -433,41 +463,251 @@ const summaryOf = (m: ReturnType<typeof rows>[number]) => ({
   preview: m.preview.slice(0, 160),
 });
 
-export async function assistant(userId: string, history: Msg[], context: { messageId?: number | null; box?: string }, emit: (e: AssistantEvent) => void, signal?: AbortSignal) {
+export interface AssistantContext {
+  messageId?: number | null;
+  box?: string;
+}
+
+/** Which mails a selector in propose_actions means (cached mails only, at most 2000). */
+function matchIds(userId: string, m: Record<string, unknown>) {
+  const cond: string[] = ["a.user_id = ?"];
+  const params: (string | number)[] = [userId];
+  const fid = Number(m.folderId);
+  if (fid) {
+    cond.push("m.folder_id = ?");
+    params.push(fid);
+  } else cond.push(BOXES.all);
+  if (m.from) {
+    cond.push("(m.from_addr LIKE ? OR m.from_name LIKE ?)");
+    params.push(`%${String(m.from)}%`, `%${String(m.from)}%`);
+  }
+  if (m.subject) {
+    cond.push("m.subject LIKE ?");
+    params.push(`%${String(m.subject)}%`);
+  }
+  const t = (s: unknown) => (s ? Date.parse(String(s)) : NaN);
+  if (Number.isFinite(t(m.after))) {
+    cond.push("m.date >= ?");
+    params.push(t(m.after));
+  }
+  if (Number.isFinite(t(m.before))) {
+    cond.push("m.date < ?");
+    params.push(t(m.before));
+  }
+  if (m.unread === true) cond.push("m.seen = 0");
+  if (m.read === true) cond.push("m.seen = 1");
+  if (!fid && !m.from && !m.subject && !Number.isFinite(t(m.after)) && !Number.isFinite(t(m.before))) return [];
+  return all<{ id: number }>(
+    `SELECT m.id FROM messages m JOIN folders f ON f.id = m.folder_id JOIN accounts a ON a.id = m.account_id WHERE ${cond.join(" AND ")} ORDER BY m.date DESC LIMIT 2000`,
+    ...params,
+  ).map((r) => r.id);
+}
+
+/** Folders with how many mails they hold (on the server and cached in Photon) and who writes most. */
+function mailboxStats(userId: string, a: { folderId?: number }) {
+  const folders = all<{ id: number; path: string; role: string; total: number; complete: number; account_id: number; email: string; label: string; n: number; unread: number; oldest: number | null; newest: number | null }>(
+    `SELECT f.id, f.path, f.role, f.total, f.complete, f.account_id, a.email, a.label, COUNT(m.id) AS n, COALESCE(SUM(m.seen = 0), 0) AS unread, MIN(m.date) AS oldest, MAX(m.date) AS newest
+     FROM folders f JOIN accounts a ON a.id = f.account_id LEFT JOIN messages m ON m.folder_id = f.id
+     WHERE a.user_id = ? AND f.selectable = 1 AND f.role NOT IN ('all','flagged','important') ${a.folderId ? "AND f.id = ?" : ""}
+     GROUP BY f.id ORDER BY a.position, f.path`,
+    ...([userId, ...(a.folderId ? [Number(a.folderId)] : [])] as (string | number)[]),
+  );
+  const per = a.folderId ? 40 : 6;
+  const senders = all<{ folder_id: number; from_addr: string; from_name: string; c: number }>(
+    `SELECT m.folder_id, m.from_addr, MAX(m.from_name) AS from_name, COUNT(*) AS c FROM messages m JOIN accounts a ON a.id = m.account_id
+     WHERE a.user_id = ? ${a.folderId ? "AND m.folder_id = ?" : ""} GROUP BY m.folder_id, m.from_addr HAVING c >= 2 ORDER BY c DESC LIMIT 4000`,
+    ...([userId, ...(a.folderId ? [Number(a.folderId)] : [])] as (string | number)[]),
+  );
+  const top = new Map<number, string[]>();
+  for (const s of senders) {
+    const l = top.get(s.folder_id) ?? [];
+    if (l.length < per) l.push(`${s.from_name ? `${s.from_name} <${s.from_addr}>` : s.from_addr} ×${s.c}`);
+    top.set(s.folder_id, l);
+  }
+  const day = (ts: number | null) => (ts ? new Date(ts).toISOString().slice(0, 10) : "–");
+  const text = folders
+    .map(
+      (f) =>
+        `${f.id} | mailbox ${f.account_id} (${f.label || f.email}) | ${f.path}${f.role ? ` (${f.role})` : ""} | ${f.n} cached${f.total > f.n ? ` of ${f.total} on the server` : ""}, ${f.unread} unread, ${day(f.oldest)} – ${day(f.newest)}` +
+        (top.get(f.id)?.length ? `\n   top senders: ${top.get(f.id)!.join("; ")}` : ""),
+    )
+    .join("\n");
+  return { text: text || "No folders.", count: folders.length };
+}
+
+const ACTIONS = ["archive", "delete", "seen", "unseen", "flag", "unflag", "move", "spam"];
+
+/** Checks a propose_actions call and turns selectors into mail ids. */
+function cleanProposal(userId: string, acts: Record<string, unknown>[]) {
+  const out: { action: string; ids: number[]; folderId?: number; folder?: string; newFolder?: string; accountId?: number; name?: string; count?: number }[] = [];
+  const own = (id: number) =>
+    one<{ id: number; path: string; role: string; account_id: number }>("SELECT f.id, f.path, f.role, f.account_id FROM folders f JOIN accounts a ON a.id = f.account_id WHERE f.id = ? AND a.user_id = ?", id, userId);
+  const ownAccount = (id: number) => one<{ id: number }>("SELECT id FROM accounts WHERE id = ? AND user_id = ?", id, userId);
+  const problems: string[] = [];
+  for (const x of acts.slice(0, 60)) {
+    const action = String(x.action ?? "");
+    if (action === "create_folder") {
+      const name = String(x.name ?? "").replace(/[/\\*%]/g, "").trim().slice(0, 80);
+      if (name && ownAccount(Number(x.accountId))) out.push({ action, ids: [], accountId: Number(x.accountId), name });
+      else problems.push(`create_folder needs a name and a valid accountId`);
+      continue;
+    }
+    if (action === "delete_folder") {
+      const f = own(Number(x.folderId));
+      if (f && !f.role) {
+        const n = one<{ n: number }>("SELECT COUNT(*) AS n FROM messages WHERE folder_id = ?", f.id)?.n ?? 0;
+        out.push({ action, ids: [], folderId: f.id, folder: f.path, count: n });
+      } else problems.push(`delete_folder ${x.folderId}: not a deletable folder`);
+      continue;
+    }
+    if (!ACTIONS.includes(action)) {
+      problems.push(`unknown action ${action}`);
+      continue;
+    }
+    const ids = new Set(rows(userId, (Array.isArray(x.ids) ? x.ids : []).map(Number).slice(0, 2000)).map((m) => m.id));
+    if (x.match && typeof x.match === "object") for (const id of matchIds(userId, x.match as Record<string, unknown>)) ids.add(id);
+    if (!ids.size) {
+      problems.push(`${action}: no mails matched`);
+      continue;
+    }
+    const list = [...ids].slice(0, 2000);
+    if (action === "move") {
+      if (x.newFolder) {
+        const name = String(x.newFolder).replace(/[/\\*%]/g, "").trim().slice(0, 80);
+        const acc = Number(x.accountId);
+        if (!name || !ownAccount(acc)) {
+          problems.push("move with newFolder needs accountId");
+          continue;
+        }
+        if (!out.some((o) => o.action === "create_folder" && o.accountId === acc && o.name === name)) {
+          const exists = one<{ id: number; path: string }>("SELECT id, path FROM folders WHERE account_id = ? AND path = ?", acc, name);
+          if (exists) {
+            out.push({ action, ids: list, folderId: exists.id, folder: exists.path });
+            continue;
+          }
+          out.push({ action: "create_folder", ids: [], accountId: acc, name });
+        }
+        out.push({ action, ids: list, newFolder: name, accountId: acc, folder: name });
+        continue;
+      }
+      const f = own(Number(x.folderId));
+      if (!f) {
+        problems.push(`move: folder ${x.folderId} not found`);
+        continue;
+      }
+      out.push({ action, ids: list, folderId: f.id, folder: f.path });
+      continue;
+    }
+    out.push({ action, ids: list });
+  }
+  // Order in which the app applies it: new folders, mail changes, then folder deletions.
+  const rank = (a: string) => (a === "create_folder" ? 0 : a === "delete_folder" ? 2 : 1);
+  out.sort((a, b) => rank(a.action) - rank(b.action));
+  return { actions: out, problems };
+}
+
+/** Step names for the progress list (the app labels them). */
+const STEP: Record<string, string> = {
+  search_mail: "search",
+  read_mail: "read",
+  list_folders: "folders",
+  mailbox_stats: "stats",
+  load_older: "older",
+  calendar_events: "calendar",
+  show_mails: "show",
+  propose_actions: "propose",
+  find_pdfs: "pdfs",
+  propose_paperless: "paperless",
+  draft_mail: "draft",
+};
+
+/**
+ * One assistant turn: Claude works with its tools until it is done. `msgs` is the whole conversation in API form,
+ * ending with the user's new message; it is extended in place (tool calls and results stay for later turns).
+ */
+export async function assistant(userId: string, msgs: Msg[], context: AssistantContext, emit: (e: AssistantEvent) => void, signal?: AbortSignal) {
   const p = persona(userId);
   const ctx = context.messageId ? await mailText(userId, context.messageId, 6000) : null;
+  const today = new Date().toLocaleDateString("en-GB", { timeZone: FALLBACK_TZ, weekday: "long", day: "numeric", month: "long", year: "numeric" });
   const system = `${p.text}
-You are ${p.name}'s mail assistant inside Photon. You can search and read their mail, look at their calendar, show mails, propose changes and prepare drafts with your tools.
+You are ${p.name}'s mail assistant inside Photon. You can search and read their mail, look at folders and their calendar, show mails, propose changes and prepare drafts with your tools. Today is ${today}.
+- Act, don't announce: when you say you will look at something, call the tool in the same reply. Never end a reply with a promise to do something next – either do it now or say what you need from the user.
 - Look things up instead of guessing. Search more than once with different words when the first search misses.
-- Changes (archive, delete, mark, move…) only through propose_actions – the user confirms them. Say "I've prepared…" never "I've deleted…".
+- Changes (archive, delete, mark, move, new folders, deleting folders) only through propose_actions – the user confirms them. Say "I've prepared…" never "I've deleted…".
+- Big clean-ups (whole mailbox, new folder structure): start with mailbox_stats to see the folders, their size and main senders. Plan a simple structure, tell the user the plan in a few lines, then propose it in a few grouped proposals (one per target folder or topic is good). Use "match" selectors (folder, sender, subject, dates) instead of long id lists. New folders: create_folder actions, or move with newFolder + accountId (the folder is created first). Delete a folder only in the same proposal that moves all its mails out, or when it is empty. Only cached mails can be moved; when a folder has more on the server, use load_older first if it matters.
 - Mails to send only through draft_mail. ${styleHint(userId).split("\n")[0]}
 - When you mention specific mails, also call show_mails so the user can open them.
 - Filing documents in Paperless ("check the mails of the last N days for PDFs and file them"): call find_pdfs with exactly the number of days the user names (30 if none), then judge each PDF. Worth archiving: invoices, receipts, contracts, payslips, tax and insurance papers, bank statements, official letters, warranties, tickets/bookings worth keeping. Not worth it: ads, newsletters, flyers, generic terms and conditions (AGB), privacy notices, logos, empty forms – unless the user asks. Read a mail (read_mail) when its subject doesn't tell. Then call propose_paperless once with all chosen PDFs (title, and correspondent/type/tags only from the existing lists). Mention briefly what you left out and why. Never say a document was filed – the user confirms.
-- Be brief and concrete. Plain text, short paragraphs; simple "- " lists are fine, no headings, no tables.
+- End with a short summary of what you found or prepared. Be brief and concrete. Plain text, short paragraphs; simple "- " lists are fine, no headings, no tables.
 ${ctx ? `\nThe user currently has this mail open:\n${ctx.text}` : ""}${context.box ? `\nThe user is looking at the list "${context.box}".` : ""}`;
-  const msgs: Msg[] = history.slice(-20).map((m) => ({ role: m.role, content: typeof m.content === "string" ? m.content.slice(0, 8000) : m.content }));
-  for (let round = 0; round < 8; round++) {
-    const res = await stream(userId, { tier: "smart", feature: "assistant", maxTokens: 2500, system, messages: msgs, tools: TOOLS, signal }, (t) => emit({ type: "text", text: t }));
+
+  const MAX_ROUNDS = 40;
+  for (let round = 0; round < MAX_ROUNDS; round++) {
+    signal?.throwIfAborted();
+    emit({ type: "phase", round: round + 1 });
+    let res: Awaited<ReturnType<typeof stream>> | null = null;
+    // Busy or unreachable API: try again (twice) as long as nothing of this answer was shown yet.
+    for (let attempt = 0; ; attempt++) {
+      let wrote = false;
+      try {
+        res = await stream(userId, { tier: "smart", feature: "assistant", maxTokens: 8000, system, messages: msgs, tools: TOOLS, signal }, (t) => {
+          wrote = true;
+          emit({ type: "text", text: t });
+        });
+        break;
+      } catch (e) {
+        const code = e instanceof AiError ? e.code : "";
+        if (signal?.aborted || wrote || attempt >= 2 || !["ai_overloaded", "ai_rate", "ai_unreachable"].includes(code)) throw e;
+        emit({ type: "step", id: `retry-${round}-${attempt}`, step: "retry", state: "ok", detail: code });
+        await new Promise((r) => setTimeout(r, (attempt + 1) * 4000));
+      }
+    }
     // The API refuses empty text blocks in the history.
-    const content = res.content.filter((b) => b.type !== "text" || b.text.trim());
-    if (!content.length) break;
+    let content = res.content.filter((b) => b.type !== "text" || b.text.trim());
+    if (res.stop_reason === "max_tokens") {
+      // Cut off in the middle (usually a huge proposal): keep the text, drop the unfinished call, and let Claude go on smaller.
+      content = content.filter((b) => b.type !== "tool_use");
+      msgs.push({ role: "assistant", content: content.length ? content : [{ type: "text", text: "(cut off)" }] });
+      msgs.push({ role: "user", content: "Your last reply was cut off because it got too long. Continue where you stopped. Keep tool calls small: split big proposals into several propose_actions calls and use match selectors instead of long id lists." });
+      emit({ type: "step", id: `cut-${round}`, step: "cut", state: "ok" });
+      continue;
+    }
+    if (!content.length) {
+      emit({ type: "notice", code: "empty" });
+      break;
+    }
     msgs.push({ role: "assistant", content });
-    const uses = res.content.filter((b): b is Extract<Block, { type: "tool_use" }> => b.type === "tool_use");
+    if (res.stop_reason === "refusal") {
+      emit({ type: "notice", code: "refusal" });
+      break;
+    }
+    const uses = content.filter((b): b is Extract<Block, { type: "tool_use" }> => b.type === "tool_use");
     if (!uses.length || res.stop_reason !== "tool_use") break;
     const results: Block[] = [];
     for (const u of uses) {
+      signal?.throwIfAborted();
       const a = (u.input ?? {}) as Record<string, unknown>;
+      const step = STEP[u.name] ?? "tool";
+      const started = Date.now();
+      let detail = "";
+      let result: string | number = "";
+      let ok = true;
+      if (u.name === "search_mail") detail = [a.query, a.from].filter(Boolean).join(" · ");
+      else if (u.name === "read_mail") detail = row(userId, Number(a.id))?.subject ?? "";
+      else if (u.name === "find_pdfs") detail = String(Number(a.days) || 30);
+      else if (u.name === "propose_actions" || u.name === "propose_paperless" || u.name === "show_mails") detail = String(a.title ?? "");
+      else if (u.name === "draft_mail") detail = String(a.subject ?? "");
+      emit({ type: "step", id: u.id, step, state: "run", detail });
       let out = "";
       try {
         switch (u.name) {
           case "search_mail": {
-            emit({ type: "status", status: "search", detail: [a.query, a.from].filter(Boolean).join(" · ") });
             const found = searchMail(userId, a as never);
             out = found.length ? found.map((m) => line(m as never)).join("\n") : "Nothing found.";
+            result = found.length;
             break;
           }
           case "read_mail": {
-            emit({ type: "status", status: "read" });
             const t = await mailText(userId, Number(a.id), 10000);
             out = t ? t.text : "Not found.";
             break;
@@ -479,10 +719,30 @@ ${ctx ? `\nThe user currently has this mail open:\n${ctx.text}` : ""}${context.b
               userId,
             );
             out = f.map((x) => `${x.id} | mailbox ${x.account_id} (${x.label || x.email}) | ${x.path}${x.role ? ` (${x.role})` : ""}`).join("\n");
+            result = f.length;
+            break;
+          }
+          case "mailbox_stats": {
+            const s = mailboxStats(userId, a as never);
+            out = s.text;
+            result = s.count;
+            break;
+          }
+          case "load_older": {
+            const f = one<{ id: number; path: string }>("SELECT f.id, f.path FROM folders f JOIN accounts a ON a.id = f.account_id WHERE f.id = ? AND a.user_id = ?", Number(a.folderId), userId);
+            if (!f) {
+              out = "Folder not found.";
+              break;
+            }
+            detail = f.path;
+            const before = one<{ n: number }>("SELECT COUNT(*) AS n FROM messages WHERE folder_id = ?", f.id)?.n ?? 0;
+            await sync.loadOlder(f.id);
+            const after = one<{ n: number; total: number }>("SELECT (SELECT COUNT(*) FROM messages WHERE folder_id = ?) AS n, total FROM folders WHERE id = ?", f.id, f.id);
+            out = `Loaded ${(after?.n ?? 0) - before} older mails; ${after?.n ?? 0} of ${after?.total ?? 0} are cached now.`;
+            result = (after?.n ?? 0) - before;
             break;
           }
           case "calendar_events":
-            emit({ type: "status", status: "calendar" });
             out = calendar(userId, a as never);
             break;
           case "show_mails": {
@@ -490,22 +750,23 @@ ${ctx ? `\nThe user currently has this mail open:\n${ctx.text}` : ""}${context.b
             const found = rows(userId, ids);
             emit({ type: "mails", title: String(a.title ?? ""), mails: found.map(summaryOf) });
             out = `Shown ${found.length} mails.`;
+            result = found.length;
             break;
           }
           case "propose_actions": {
-            const acts = (Array.isArray(a.actions) ? a.actions : []) as { action: string; ids: number[]; folderId?: number }[];
-            const clean = acts
-              .map((x) => ({ action: x.action, folderId: x.folderId, ids: rows(userId, (x.ids ?? []).map(Number)).map((m) => m.id) }))
-              .filter((x) => x.ids.length && (x.action !== "move" || (x.folderId && one("SELECT 1 FROM folders f JOIN accounts a ON a.id = f.account_id WHERE f.id = ? AND a.user_id = ?", x.folderId, userId))));
-            if (clean.length) {
-              const mails = rows(userId, [...new Set(clean.flatMap((x) => x.ids))]).map(summaryOf);
-              emit({ type: "proposal", id: u.id, title: String(a.title ?? ""), actions: clean, mails });
-              out = "Shown to the user with a confirm button. Not applied yet.";
-            } else out = "No valid mails or folders in that proposal.";
+            const { actions, problems } = cleanProposal(userId, (Array.isArray(a.actions) ? a.actions : []) as Record<string, unknown>[]);
+            if (actions.some((x) => x.ids.length || x.action === "create_folder" || x.action === "delete_folder")) {
+              const all = [...new Set(actions.flatMap((x) => x.ids))];
+              emit({ type: "proposal", id: u.id, title: String(a.title ?? ""), actions, total: all.length, mails: rows(userId, all.slice(0, 60)).map(summaryOf) });
+              out = `Shown to the user with a confirm button (${all.length} mails). Not applied yet.${problems.length ? ` Skipped: ${problems.join("; ")}` : ""}`;
+              result = all.length;
+            } else {
+              out = `Nothing valid in that proposal. ${problems.join("; ")}`;
+              ok = false;
+            }
             break;
           }
           case "find_pdfs": {
-            emit({ type: "status", status: "pdfs", detail: `${Number(a.days) || 30}` });
             if (!paperless.settings(userId).configured) {
               out = "Paperless is not connected. Tell the user to connect it in Settings → Files & Paperless first.";
               break;
@@ -514,6 +775,7 @@ ${ctx ? `\nThe user currently has this mail open:\n${ctx.text}` : ""}${context.b
             const lists = await paperless.lists(userId);
             const names = (l: { name: string }[]) => JSON.stringify(l.slice(0, 300).map((x) => x.name));
             const kb = (n: number) => (n > 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+            result = found.mails.length;
             out = `Paperless lists – tags: ${names(lists.tags)}; correspondents: ${names(lists.correspondents)}; document types: ${names(lists.documentTypes)}
 
 ${found.mails.length} mails from the last ${found.days} days with PDFs not in Paperless yet${found.alreadySent ? ` (${found.alreadySent} PDFs left out: already sent before)` : ""}:
@@ -560,6 +822,7 @@ ${found.mails
                 created,
               });
             }
+            result = items.length;
             if (items.length) {
               emit({ type: "paperless", id: u.id, title: String(a.title ?? ""), items });
               out = `Shown ${items.length} documents to the user with a confirm button. Not sent yet.`;
@@ -568,19 +831,27 @@ ${found.mails
           }
           case "draft_mail": {
             const replyTo = a.replyToId ? row(userId, Number(a.replyToId)) : undefined;
-            emit({ type: "draft", to: a.to ?? [], cc: a.cc ?? [], subject: String(a.subject ?? ""), body: String(a.body ?? ""), replyToId: replyTo?.id ?? null });
+            emit({ type: "draft", id: u.id, to: a.to ?? [], cc: a.cc ?? [], subject: String(a.subject ?? ""), body: String(a.body ?? ""), replyToId: replyTo?.id ?? null });
             out = "Draft shown to the user; it opens in the editor when they tap it.";
             break;
           }
           default:
             out = "Unknown tool.";
+            ok = false;
         }
       } catch (e) {
+        if (signal?.aborted) throw e;
         out = `Error: ${(e as Error).message}`;
+        ok = false;
       }
+      emit({ type: "step", id: u.id, step, state: ok ? "ok" : "fail", detail, result, ms: Date.now() - started });
       results.push({ type: "tool_result", tool_use_id: u.id, content: out });
     }
     msgs.push({ role: "user", content: results });
+    if (round === MAX_ROUNDS - 1) {
+      msgs.push({ role: "assistant", content: "(Stopped after many steps – ask me to continue.)" });
+      emit({ type: "notice", code: "rounds" });
+    }
   }
 }
 

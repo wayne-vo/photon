@@ -47,16 +47,16 @@ export function useAiReady() {
 }
 
 export interface StreamEvent {
-  type: "text" | "status" | "mails" | "proposal" | "paperless" | "draft" | "done" | "error";
+  type: "text" | "status" | "step" | "phase" | "notice" | "ping" | "mails" | "proposal" | "paperless" | "draft" | "done" | "error";
   [k: string]: unknown;
 }
 
 /** POST with a server-sent-event answer. Rejects with ApiError for HTTP errors and "error" events. */
 export async function aiStream(path: string, body: unknown, onEvent: (e: StreamEvent) => void, signal?: AbortSignal) {
   const res = await fetch(`/api${path}`, {
-    method: "POST",
-    headers: { "x-photon": "1", "content-type": "application/json", accept: "text/event-stream" },
-    body: JSON.stringify(body),
+    method: body === undefined ? "GET" : "POST",
+    headers: { "x-photon": "1", accept: "text/event-stream", ...(body === undefined ? {} : { "content-type": "application/json" }) },
+    body: body === undefined ? undefined : JSON.stringify(body),
     credentials: "same-origin",
     signal,
   });

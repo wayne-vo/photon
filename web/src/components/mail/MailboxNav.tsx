@@ -285,7 +285,8 @@ function AccountSection({ account, folders, onNavigate, onNewFolder, solo }: {
   const headCtx = contextMenu(accountMenu);
   return (
     <div className={solo ? "" : "mt-4"}>
-      <div className="group flex items-center gap-1 px-1" {...headCtx}>
+      {/* With one mailbox picked, the sidebar already says which one: no heading, the folders start right away. */}
+      {!solo && <div className="group flex items-center gap-1 px-1" {...headCtx}>
         <button onClick={toggle} title={account.email} className={cn("flex min-w-0 flex-1 items-center gap-2 rounded-lg px-1.5 py-1 text-left", solo && "cursor-default")}>
           <AccountIcon account={account} className="size-4 text-muted" />
           <span className="min-w-0 flex-1 truncate text-[13.5px] font-bold text-muted">{name}</span>
@@ -297,9 +298,14 @@ function AccountSection({ account, folders, onNavigate, onNewFolder, solo }: {
             <FolderPlus className="size-3.5" />
           </button>
         )}
-      </div>
+      </div>}
+      {solo && account.state === "error" && (
+        <div className="mb-1 flex items-center gap-2 px-2.5 py-1 text-[13px] font-semibold text-warning" {...headCtx}>
+          <AlertTriangle className="size-3.5 shrink-0" /> <span className="truncate">{account.error || name}</span>
+        </div>
+      )}
       {open && (
-        <div className="mt-1 space-y-0.5">
+        <div className={cn("space-y-0.5", !solo && "mt-1")}>
           {roles.map((f) => (
             <Row key={f.id} to={boxPath(`folder:${f.id}`)} icon={ROLE_ICON[f.role] ?? Folder} label={folderName(f, t)} count={f.role === "inbox" || f.role === "junk" ? f.unread : f.role === "drafts" ? f.total : 0} onNavigate={onNavigate} menu={() => folderMenu(f)} onDropMails={f.role === "drafts" || f.role === "sent" ? undefined : dropInto(f)} />
           ))}
@@ -313,6 +319,11 @@ function AccountSection({ account, folders, onNavigate, onNewFolder, solo }: {
               </div>
             );
           })}
+          {solo && onNewFolder && canFolders && (
+            <button onClick={() => onNewFolder(account)} className="flex h-9 w-full items-center gap-2.5 rounded-xl px-2.5 text-[13.5px] font-semibold text-subtle hover:bg-surface-2 hover:text-fg">
+              <FolderPlus className="size-[18px]" /> {t("mail.folder.new")}
+            </button>
+          )}
         </div>
       )}
     </div>

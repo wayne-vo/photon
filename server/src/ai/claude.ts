@@ -165,14 +165,15 @@ async function apiError(r: Response): Promise<AiError> {
   return new AiError("ai_failed", 502, `HTTP ${r.status} ${msg}`.trim());
 }
 
-async function call(key: string, path: string, init: { method?: string; body?: unknown; signal?: AbortSignal } = {}) {
+async function call(key: string, path: string, init: { method?: string; body?: unknown; signal?: AbortSignal; timeout?: number } = {}) {
+  const limit = AbortSignal.timeout(init.timeout ?? 180_000);
   let r: Response;
   try {
     r = await fetch(`${BASE}${path}`, {
       method: init.method ?? (init.body ? "POST" : "GET"),
       headers: { "x-api-key": key, "anthropic-version": VERSION, "content-type": "application/json" },
       body: init.body ? JSON.stringify(init.body) : undefined,
-      signal: init.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(180_000)]) : AbortSignal.timeout(180_000),
+      signal: init.signal ? AbortSignal.any([init.signal, limit]) : limit,
     });
   } catch (e) {
     if ((e as Error).name === "AbortError" && init.signal?.aborted) throw e;
@@ -197,6 +198,9 @@ export async function models(key: string) {
 }
 
 // ---- messages ----------------------------------------------------------------------------------------
+
+/** How long a streamed answer may stay silent before it counts as broken. */
+const IDLE_MS = 90_000;
 
 export type Block =
   | { type: "text"; text: string }
@@ -265,7 +269,23 @@ export async function structured<T>(userId: string, r: Omit<Request, "tools" | "
 export async function stream(userId: string, r: Request, onText: (t: string) => void) {
   const s = ready(userId);
   const model = s.config[r.tier];
-  const res = await call(s.key, "/v1/messages", { body: body(model, r, true), signal: r.signal });
+  // A stream may run for minutes, but it must never go quiet: without data for IDLE_MS it counts as broken.
+  const idle = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const watch = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => idle.abort(), IDLE_MS);
+  };
+  watch();
+  const signal = r.signal ? AbortSignal.any([r.signal, idle.signal]) : idle.signal;
+  let res: Response;
+  try {
+    res = await call(s.key, "/v1/messages", { body: body(model, r, true), signal, timeout: 15 * 60_000 });
+  } catch (e) {
+    clearTimeout(timer);
+    if (idle.signal.aborted && !r.signal?.aborted) throw new AiError("ai_unreachable", 502, `no answer for ${IDLE_MS / 1000} s`);
+    throw e;
+  }
   const blocks: (Block & { json?: string })[] = [];
   const usage: Usage = {};
   let stop = "";
@@ -326,9 +346,11 @@ export async function stream(userId: string, r: Request, onText: (t: string) => 
     for (;;) {
       let chunk: ReadableStreamReadResult<Uint8Array>;
       try {
+        watch();
         chunk = await reader.read();
       } catch (err) {
         if (r.signal?.aborted) throw err;
+        if (idle.signal.aborted) throw new AiError("ai_unreachable", 502, `stream went quiet for ${IDLE_MS / 1000} s`);
         throw new AiError("ai_unreachable", 502, `stream broke off: ${(err as Error).message}`);
       }
       const { done, value } = chunk;
@@ -347,6 +369,7 @@ export async function stream(userId: string, r: Request, onText: (t: string) => 
       }
     }
   } finally {
+    clearTimeout(timer);
     record(userId, model, r.feature, usage);
   }
   return { content: blocks.filter(Boolean) as Block[], stop_reason: stop };

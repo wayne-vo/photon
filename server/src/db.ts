@@ -416,6 +416,22 @@ const migrations: string[] = [
   `,
   // 12: symbol of a mailbox in the sidebar ('' = chosen from the provider)
   `ALTER TABLE accounts ADD COLUMN icon TEXT NOT NULL DEFAULT '';`,
+  // 13: assistant chats – kept on the server so they run on when the page is left, with a list of old chats.
+  // items = what the app shows (JSON), api = the conversation as Claude sees it (incl. tool calls, JSON).
+  `
+  CREATE TABLE ai_chats (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    title TEXT NOT NULL DEFAULT '',
+    message_id INTEGER,
+    items TEXT NOT NULL DEFAULT '[]',
+    api TEXT NOT NULL DEFAULT '[]',
+    state TEXT NOT NULL DEFAULT 'idle',
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE INDEX ai_chats_user ON ai_chats(user_id, updated_at DESC);
+  `,
 ];
 
 function migrate() {

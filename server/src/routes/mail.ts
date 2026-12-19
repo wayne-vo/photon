@@ -848,8 +848,8 @@ export const mailRoutes = new Hono<AppEnv>()
     myAccount(user.id, b.accountId);
     const name = b.name.replace(/[/\\*%]/g, "");
     if (!name) throw new HTTPException(400, { message: "invalid" });
-    await sync.createFolder(user.id, b.accountId, name, b.parentId);
-    return c.json({ ok: true }, 201);
+    const id = await sync.createFolder(user.id, b.accountId, name, b.parentId);
+    return c.json({ ok: true, id }, 201);
   })
   .patch("/folders/:id", async (c) => {
     const user = c.get("user");

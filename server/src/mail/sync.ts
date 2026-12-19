@@ -907,6 +907,7 @@ export async function createFolder(userId: string, accountId: number, name: stri
     await syncFolders(c, x);
   });
   emit({ type: "account", userId, accountId });
+  return one<{ id: number }>("SELECT id FROM folders WHERE account_id = ? AND path = ?", accountId, path)?.id ?? null;
 }
 
 export async function renameFolder(userId: string, folderId: number, name: string) {

@@ -3,7 +3,8 @@ import { streamSSE } from "hono/streaming";
 import { z } from "zod";
 import { requireUser, type AppEnv } from "../auth.js";
 import { AiError, keyHint, models, ready, saveSettings, settings, usage, type AiConfig } from "../ai/claude.js";
-import { analyze, assistant, ping, triage, write, type AssistantEvent } from "../ai/features.js";
+import { analyze, ping, triage, write, type AssistantEvent } from "../ai/features.js";
+import * as chats from "../ai/chats.js";
 import { row } from "../ai/context.js";
 
 const configSchema = z
@@ -106,17 +107,73 @@ export const aiRoutes = new Hono<AppEnv>()
       await write(user.id, b, (t) => emit({ type: "text", text: t }), signal);
     });
   })
-  .post("/chat", async (c) => {
+  // ---- assistant chats (run on the server, see ai/chats.ts) ----
+  .get("/chats", (c) => c.json(chats.list(c.get("user").id)))
+  .post("/chats", async (c) => {
     const user = c.get("user");
-    const b = z
-      .object({
-        messages: z.array(z.object({ role: z.enum(["user", "assistant"]), content: z.string().max(20000) })).min(1).max(40),
-        messageId: z.number().int().nullable().optional(),
-        box: z.string().max(60).optional(),
-      })
-      .parse(await c.req.json());
+    const b = z.object({ text: z.string().trim().min(1).max(20000), messageId: z.number().int().nullable().optional(), box: z.string().max(60).optional() }).parse(await c.req.json());
     ready(user.id);
-    return sse(c, async (emit, signal) => {
-      await assistant(user.id, b.messages, { messageId: b.messageId, box: b.box }, emit, signal);
+    const id = chats.create(user.id, b.messageId && row(user.id, b.messageId) ? b.messageId : null);
+    chats.send(user.id, id, b.text, b.box);
+    return c.json(chats.get(user.id, id), 201);
+  })
+  .get("/chats/:id", (c) => c.json(chats.get(c.get("user").id, c.req.param("id"))))
+  .post("/chats/:id/messages", async (c) => {
+    const user = c.get("user");
+    const b = z.object({ text: z.string().trim().min(1).max(20000), box: z.string().max(60).optional() }).parse(await c.req.json());
+    ready(user.id);
+    chats.send(user.id, c.req.param("id"), b.text, b.box);
+    return c.json(chats.get(user.id, c.req.param("id")));
+  })
+  .get("/chats/:id/events", (c) => {
+    const user = c.get("user");
+    const id = c.req.param("id");
+    const from = Math.max(0, Number(c.req.query("from")) || 0);
+    chats.get(user.id, id); // 404 for foreign chats
+    c.header("X-Accel-Buffering", "no");
+    return streamSSE(c, async (s) => {
+      let chain = Promise.resolve();
+      const write = (e: AssistantEvent) => {
+        chain = chain.then(() => s.writeSSE({ data: JSON.stringify(e) })).catch(() => undefined);
+      };
+      let finish!: () => void;
+      const ended = new Promise<void>((r) => (finish = r));
+      const sub = chats.subscribe(user.id, id, from, (e) => {
+        write(e);
+        if (e.type === "done") finish();
+      });
+      if (!sub) {
+        write({ type: "done", state: "idle" });
+        await chain;
+        return;
+      }
+      // Heartbeat: the app sees the run is alive, how long it goes and since when nothing happened.
+      const beat = setInterval(() => write({ type: "ping", ...sub.status() }), 5000);
+      write({ type: "ping", ...sub.status() });
+      s.onAbort(() => finish());
+      await ended;
+      clearInterval(beat);
+      sub.stop();
+      await chain;
     });
+  })
+  .post("/chats/:id/stop", (c) => {
+    chats.stop(c.get("user").id, c.req.param("id"));
+    return c.json({ ok: true });
+  })
+  .patch("/chats/:id", async (c) => {
+    const { title } = z.object({ title: z.string().trim().min(1).max(120) }).parse(await c.req.json());
+    chats.rename(c.get("user").id, c.req.param("id"), title);
+    return c.json({ ok: true });
+  })
+  .patch("/chats/:id/parts/:part", async (c) => {
+    const b = z
+      .object({ state: z.enum(["open", "applied", "dismissed"]).optional(), undo: z.array(z.string().max(200)).max(200).optional(), off: z.array(z.number().int()).max(500).optional(), items: z.array(z.record(z.string(), z.unknown())).max(120).optional(), titles: z.record(z.string(), z.string().max(200)).optional(), results: z.record(z.string(), z.string().max(20)).optional() })
+      .parse(await c.req.json());
+    chats.patchPart(c.get("user").id, c.req.param("id"), c.req.param("part"), b);
+    return c.json({ ok: true });
+  })
+  .delete("/chats/:id", (c) => {
+    chats.remove(c.get("user").id, c.req.param("id"));
+    return c.json({ ok: true });
   });
