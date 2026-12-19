@@ -7,7 +7,7 @@ on:
     tags: ["v*", "[0-9]*"]
   pull_request:
   # Build a release by hand (e.g. a tag that was created before the workflow knew its form): the current main is built
-  # and published under that version, and the existing GitHub release gets its title and notes.
+  # and published under that version; the GitHub release gets its title and notes (created with its tag if missing).
   workflow_dispatch:
     inputs:
       tag:
@@ -103,6 +103,9 @@ jobs:
           tag="${INPUT_TAG:-$GITHUB_REF_NAME}"
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release edit "$tag" --title "Photon ${tag#v}" --notes-file notes.md
+          elif [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            # Started by hand without a release: create it, and its tag on the commit that was just built.
+            gh release create "$tag" --target "$GITHUB_SHA" --title "Photon ${tag#v}" --notes-file notes.md --latest
           else
             gh release create "$tag" --title "Photon ${tag#v}" --notes-file notes.md --verify-tag --latest
           fi

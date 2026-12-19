@@ -3,7 +3,7 @@
 All notable changes to Photon. Versions follow [Semantic Versioning](https://semver.org); images are published as
 `ghcr.io/wayne-vo/photon:<version>`.
 
-## Unreleased
+## [0.2.0] – 2026-12-19
 
 ### Added
 - Claude automations (Settings → Claude): a free instruction that runs on its own – daily, on chosen weekdays,
@@ -35,6 +35,8 @@ All notable changes to Photon. Versions follow [Semantic Versioning](https://sem
   thinking from earlier turns is no longer sent back (existing chats are cleaned when they go on)
 - Claude assistant could stop silently after "I'll look at your folders first": long answers were cut off and the turn
   ended without a word, and Claude forgot its own tool work between messages
+- "About Photon" showed `main-<commit>` instead of a version on images built from `main` (`:latest`); it now shows
+  the version (plus the short commit for `main` builds), release images show just the version
 - Computer/iPad: picking another mailbox in the sidebar while a folder was open jumped straight back to the old
   mailbox, and that mailbox could stay unreachable from the sidebar
 
