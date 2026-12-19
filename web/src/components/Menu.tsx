@@ -22,6 +22,19 @@ export interface MenuAnchor {
   tipX?: number;
 }
 
+/** Outline of a speech bubble: rounded box (w × h) with a soft tail under `tip` – one path, so frame and tail are one line. */
+function bubblePath(w: number, h: number, tip: number) {
+  const a = 0.5, R = 16, b = h - a, T = tip;
+  return [
+    `M ${R} ${a} H ${w - R}`,
+    `A ${R - a} ${R - a} 0 0 1 ${w - a} ${R} V ${b - R + a}`,
+    `A ${R - a} ${R - a} 0 0 1 ${w - R} ${b}`,
+    `H ${T + 13} Q ${T + 7} ${b} ${T + 2.5} ${b + 8.5} Q ${T} ${b + 12} ${T - 2.5} ${b + 8.5} Q ${T - 7} ${b} ${T - 13} ${b}`,
+    `H ${R} A ${R - a} ${R - a} 0 0 1 ${a} ${b - R + a} V ${R}`,
+    `A ${R - a} ${R - a} 0 0 1 ${R} ${a} Z`,
+  ].join(" ");
+}
+
 /**
  * A small popup menu at a point (right click, long press, "…" buttons).
  * With `anchor` it opens as a speech bubble above that box instead (tab bar: the thumb stays clear of it).
@@ -29,7 +42,7 @@ export interface MenuAnchor {
 export function Menu({ x, y, items, anchor, onClose }: { x: number; y: number; items: MenuItem[]; anchor?: MenuAnchor; onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
   const [list, setList] = useState(items);
-  const [pos, setPos] = useState({ left: x, top: y, tip: 0 });
+  const [pos, setPos] = useState({ left: x, top: y, tip: 0, w: 0, h: 0 });
   useEffect(() => setList(items), [items]);
   useLayoutEffect(() => {
     const el = ref.current;
@@ -44,6 +57,8 @@ export function Menu({ x, y, items, anchor, onClose }: { x: number; y: number; i
         top: Math.max(8, anchor.top - r.height - 18),
         // The tail stays on the finger even when the bubble is pushed in from the screen edge.
         tip: Math.max(22, Math.min(tipX - left, r.width - 22)),
+        w: r.width,
+        h: r.height,
       });
       return;
     }
@@ -51,6 +66,8 @@ export function Menu({ x, y, items, anchor, onClose }: { x: number; y: number; i
       left: Math.max(8, Math.min(x, window.innerWidth - r.width - 8)),
       top: Math.max(8, Math.min(y, window.innerHeight - r.height - 8)),
       tip: 0,
+      w: 0,
+      h: 0,
     });
   }, [x, y, anchor, list]);
   useEffect(() => {
@@ -65,7 +82,26 @@ export function Menu({ x, y, items, anchor, onClose }: { x: number; y: number; i
         style={{ left: pos.left, top: pos.top, transformOrigin: anchor ? `${pos.tip}px calc(100% + 10px)` : undefined }}
         className={cn("absolute min-w-[220px] max-w-[300px]", anchor ? "animate-bubble" : "animate-fade-up")}
       >
-      <div role="menu" className="max-h-[70vh] overflow-y-auto rounded-2xl border border-line glass p-1.5 shadow-float">
+        {anchor && pos.w > 0 && (() => {
+          // Speech bubble: glass clipped to the bubble shape, one outline drawn over it (no seam at the tail).
+          const d = bubblePath(pos.w, pos.h, pos.tip);
+          return (
+            <>
+              <div aria-hidden className="absolute inset-0 rounded-2xl shadow-float" />
+              <div aria-hidden className="absolute left-0 top-0 glass" style={{ width: pos.w, height: pos.h + 14, clipPath: `path('${d}')` }} />
+              <svg aria-hidden className="pointer-events-none absolute left-0 top-0 overflow-visible" width={pos.w} height={pos.h + 14}>
+                <path d={d} fill="none" stroke="var(--line-strong)" strokeWidth={1} />
+              </svg>
+            </>
+          );
+        })()}
+      <div
+        role="menu"
+        className={cn(
+          "relative max-h-[70vh] overflow-y-auto rounded-2xl p-1.5",
+          !anchor && "border border-line glass shadow-float",
+        )}
+      >
         {list.map((it, i) => (
           <div key={i}>
             {it.separator && <div className="my-1 h-px bg-line" />}
@@ -89,14 +125,6 @@ export function Menu({ x, y, items, anchor, onClose }: { x: number; y: number; i
           </div>
         ))}
       </div>
-        {anchor && (
-          // The tail: a turned square, only its lower half shown, so the bubble's glass isn't doubled.
-          <span
-            aria-hidden
-            style={{ left: pos.tip - 8, clipPath: "polygon(100% 0, 100% 100%, 0 100%)" }}
-            className="absolute -bottom-[8px] size-4 rotate-45 border-r border-b border-line glass"
-          />
-        )}
       </div>
     </div>,
     document.body,
