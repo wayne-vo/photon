@@ -34,13 +34,14 @@ export function Menu({ x, y, items, anchor, onClose }: { x: number; y: number; i
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const r = el.getBoundingClientRect();
+    // offsetWidth/Height: the real size – getBoundingClientRect would include the opening animation's scale.
+    const r = { width: el.offsetWidth, height: el.offsetHeight };
     if (anchor) {
       const tipX = anchor.tipX ?? (anchor.left + anchor.right) / 2;
       const left = Math.max(8, Math.min(tipX - r.width / 2, window.innerWidth - r.width - 8));
       setPos({
         left,
-        top: Math.max(8, anchor.top - r.height - 12),
+        top: Math.max(8, anchor.top - r.height - 18),
         // The tail stays on the finger even when the bubble is pushed in from the screen edge.
         tip: Math.max(22, Math.min(tipX - left, r.width - 22)),
       });
