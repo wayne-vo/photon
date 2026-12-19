@@ -7,7 +7,7 @@ import { errorMessage, useT } from "@/lib/i18n";
 import { Logo } from "@/components/Shell";
 import { Button, Field, Input, Notice } from "@/components/ui";
 
-function AuthFrame({ title, subtitle, children }: { title: string; subtitle: string; children: ReactNode }) {
+export function AuthFrame({ title, subtitle, children }: { title: string; subtitle: string; children: ReactNode }) {
   return (
     <div className="flex min-h-dvh items-center justify-center px-5 py-10 pt-safe">
       <div className="w-full max-w-[400px] animate-fade-up">

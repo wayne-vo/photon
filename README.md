@@ -109,6 +109,19 @@ All your mailboxes in one place: three columns on the computer and iPad, an app 
 
 </details>
 
+<details>
+<summary><b>Remote access for AI apps (MCP)</b></summary>
+
+- Photon is an MCP server at `https://<your-photon>/mcp` – add it as a custom connector in the Claude app (or any MCP client)
+  and Claude can search, read and tidy up your mail from there, also in its scheduled tasks
+- Sign-in with OAuth (Photon's own login, 2FA and passkeys); you choose per connection what it may do:
+  read, tidy up, Paperless, send
+- Access keys for clients that send a fixed `Authorization: Bearer` header (e.g. Claude Code)
+- Never possible from outside: deleting mail for good, deleting folders that still hold mail; sent mail waits 30 s in the outbox
+- Every call is logged in Settings → Remote access, where connections can be changed or disconnected
+
+</details>
+
 ## Quick start
 
 ```bash

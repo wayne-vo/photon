@@ -24,6 +24,8 @@ const FilesPage = lazy(() => import("@/pages/settings/Files").then((m) => ({ def
 const ClaudePage = lazy(() => import("@/pages/claude/ClaudePage").then((m) => ({ default: m.ClaudePage })));
 const ClaudeSettingsPage = lazy(() => import("@/pages/settings/Claude").then((m) => ({ default: m.ClaudeSettingsPage })));
 const NavigationPage = lazy(() => import("@/pages/settings/Navigation").then((m) => ({ default: m.NavigationPage })));
+const RemotePage = lazy(() => import("@/pages/settings/Remote").then((m) => ({ default: m.RemotePage })));
+const OAuthConsentPage = lazy(() => import("@/pages/OAuthConsent").then((m) => ({ default: m.OAuthConsentPage })));
 const UsersPage = lazy(() => import("@/pages/settings/Admin").then((m) => ({ default: m.UsersPage })));
 
 export function App() {
@@ -64,6 +66,7 @@ export function App() {
         }
       >
         <Routes>
+          <Route path="oauth/authorize" element={<OAuthConsentPage />} />
           <Route element={<Shell />}>
             <Route index element={<MailPage />} />
             <Route path="m/*" element={<MailPage />} />
@@ -87,6 +90,7 @@ export function App() {
               <Route path="files" element={<FilesPage />} />
               <Route path="rules" element={<RulesPage />} />
               <Route path="claude" element={<ClaudeSettingsPage />} />
+              <Route path="remote" element={<RemotePage />} />
               <Route path="security" element={<SecurityPage />} />
               <Route path="about" element={<AboutPage />} />
               {user.role === "admin" && <Route path="users" element={<UsersPage />} />}
