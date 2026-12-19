@@ -3,6 +3,13 @@
 All notable changes to Photon. Versions follow [Semantic Versioning](https://semver.org); images are published as
 `ghcr.io/wayne-vo/photon:<version>`.
 
+## [Unreleased]
+
+### Fixed
+- iPhone/iPad: the keyboard no longer pushes the whole page up (mail header and search left the screen). The window
+  stays put and the mail view, the composer and dialogs end right above the keyboard – the composer's toolbar sits
+  on top of it instead of underneath; the tab bar steps aside while typing.
+
 ## [0.2.0] – 2026-12-19
 
 ### Added
