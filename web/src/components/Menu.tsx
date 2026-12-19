@@ -127,6 +127,8 @@ export function contextMenu(items: () => MenuItem[] | null | undefined) {
       window.clearTimeout(timer);
       timer = window.setTimeout(() => {
         fired = true;
+        // iOS starts selecting the word under the finger at the same moment – the menu wins.
+        window.getSelection()?.removeAllRanges();
         open(p.clientX, p.clientY);
       }, 550);
     },

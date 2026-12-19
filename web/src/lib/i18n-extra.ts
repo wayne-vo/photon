@@ -784,7 +784,7 @@ export const extraEn: Record<keyof typeof extraDe, string> = {
   "navLayout.show": "Show again",
   "navLayout.customise": "Customise sidebar …",
   "settings.navigation": "Sidebar",
-  "navLayout.intro": "Order and contents of the sidebar – the same on every device. On a phone the first four visible entries are the tabs at the bottom, the rest sit under “More”.",
+  "navLayout.intro": "Order and contents of the sidebar – the same on every device. On a phone the first four sections are the tabs at the bottom, the rest sit under “More”.",
   "navLayout.visible": "Sections",
   "navLayout.hidden": "Hidden",
   "navLayout.hiddenEmpty": "Nothing hidden.",
