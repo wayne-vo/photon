@@ -1,7 +1,7 @@
 {
   "name": "photon",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Self-hosted mail client for several users and mailboxes, as a web app.",
   "license": "MIT",
   "type": "module",

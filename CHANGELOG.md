@@ -3,6 +3,16 @@
 All notable changes to Photon. Versions follow [Semantic Versioning](https://semver.org); images are published as
 `ghcr.io/wayne-vo/photon:<version>`.
 
+## [0.1.1] – 2026-12-19
+
+### Changed
+- The button that folds the sidebar has a fixed place right above Settings (it used to sit next to the logo when the
+  sidebar was wide and below the entries when it was narrow)
+
+### Fixed
+- Release tags without a leading "v" (e.g. `0.1.1`) now build the versioned images and fill in the release notes too –
+  0.1.0 was tagged that way and got neither
+
 ## [0.1.0] – 2026-12-19
 
 The first release.
@@ -41,4 +51,5 @@ The first release.
 - Password, TOTP two-factor and passkeys; emergency CLI (reset password / 2FA)
 - One Docker image (amd64/arm64), SQLite in `/data`, automatic updates with health check and rollback
 
-[0.1.0]: https://github.com/wayne-vo/photon/releases/tag/v0.1.0
+[0.1.1]: https://github.com/wayne-vo/photon/releases/tag/0.1.1
+[0.1.0]: https://github.com/wayne-vo/photon/releases/tag/0.1.0
