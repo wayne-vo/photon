@@ -5,6 +5,7 @@ import { api } from "@/lib/api";
 import { useAiSettings, type AiConfig, type AiSettings } from "@/lib/ai";
 import { errorMessage, useT, type MessageKey } from "@/lib/i18n";
 import { toast } from "@/components/Toast";
+import { AutomationsSection } from "./Automations";
 import { askConfirm } from "@/components/Prompt";
 import { Button, Card, Input, Notice, PageHeader, Section, Segmented, Spinner, Toggle } from "@/components/ui";
 
@@ -224,6 +225,8 @@ export function ClaudeSettingsPage() {
               </Row>
             </Card>
           </Section>
+
+          <AutomationsSection />
 
           <Section title={t("ai.settings.personal")} description={t("ai.settings.personalIntro")}>
             <Card className="divide-y divide-line">

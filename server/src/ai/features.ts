@@ -466,6 +466,59 @@ const summaryOf = (m: ReturnType<typeof rows>[number]) => ({
 export interface AssistantContext {
   messageId?: number | null;
   box?: string;
+  automation?: { id: number; name: string; apply: boolean };
+}
+
+type CleanAction = ReturnType<typeof cleanProposal>["actions"][number];
+
+/**
+ * Carries out a checked proposal on the server – only for automations the user allowed to act by themselves.
+ * Folders are deleted only when they are empty by then; everything else as the app would do it.
+ */
+async function executeProposal(userId: string, actions: CleanAction[]) {
+  const done: string[] = [];
+  const failed: string[] = [];
+  const created = new Map<string, number>();
+  for (const a of actions) {
+    try {
+      if (a.action === "create_folder") {
+        const id =
+          (await sync.createFolder(userId, a.accountId!, a.name!, null)) ??
+          one<{ id: number }>("SELECT id FROM folders WHERE account_id = ? AND path = ?", a.accountId!, a.name!)?.id;
+        if (id) created.set(`${a.accountId}:${a.name}`, id);
+        done.push(`created folder ${a.name}`);
+        continue;
+      }
+      if (a.action === "delete_folder") {
+        const n = one<{ n: number }>("SELECT COUNT(*) AS n FROM messages WHERE folder_id = ?", a.folderId!)?.n ?? 0;
+        const total = one<{ total: number }>("SELECT total FROM folders WHERE id = ?", a.folderId!)?.total ?? 0;
+        if (n || total) {
+          failed.push(`kept folder ${a.folder} (not empty)`);
+          continue;
+        }
+        await sync.deleteFolder(userId, a.folderId!);
+        done.push(`deleted folder ${a.folder}`);
+        continue;
+      }
+      const target = a.folderId ?? (a.newFolder ? created.get(`${a.accountId}:${a.newFolder}`) : undefined);
+      for (let i = 0; i < a.ids.length; i += 500) {
+        const ids = a.ids.slice(i, i + 500);
+        if (a.action === "seen" || a.action === "unseen") await sync.setFlag(userId, ids, "seen", a.action === "seen");
+        else if (a.action === "flag" || a.action === "unflag") await sync.setFlag(userId, ids, "flagged", a.action === "flag");
+        else if (a.action === "archive") await sync.move(userId, ids, "archive");
+        else if (a.action === "spam") await sync.move(userId, ids, "junk");
+        else if (a.action === "delete") await sync.remove(userId, ids);
+        else if (a.action === "move") {
+          if (!target) throw new Error("target folder missing");
+          await sync.move(userId, ids, target);
+        }
+      }
+      done.push(`${a.action} ${a.ids.length} mails${a.folder ? ` → ${a.folder}` : ""}`);
+    } catch (e) {
+      failed.push(`${a.action}${a.folder ? ` ${a.folder}` : ""}: ${(e as Error).message}`);
+    }
+  }
+  return { done, failed };
 }
 
 /** Which mails a selector in propose_actions means (cached mails only, at most 2000). */
@@ -642,7 +695,15 @@ You are ${p.name}'s mail assistant inside Photon. You can search and read their 
 - When you mention specific mails, also call show_mails so the user can open them.
 - Filing documents in Paperless ("check the mails of the last N days for PDFs and file them"): call find_pdfs with exactly the number of days the user names (30 if none), then judge each PDF. Worth archiving: invoices, receipts, contracts, payslips, tax and insurance papers, bank statements, official letters, warranties, tickets/bookings worth keeping. Not worth it: ads, newsletters, flyers, generic terms and conditions (AGB), privacy notices, logos, empty forms – unless the user asks. Read a mail (read_mail) when its subject doesn't tell. Then call propose_paperless once with all chosen PDFs (title, and correspondent/type/tags only from the existing lists). Mention briefly what you left out and why. Never say a document was filed – the user confirms.
 - End with a short summary of what you found or prepared. Be brief and concrete. Plain text, short paragraphs; simple "- " lists are fine, no headings, no tables.
-${ctx ? `\nThe user currently has this mail open:\n${ctx.text}` : ""}${context.box ? `\nThe user is looking at the list "${context.box}".` : ""}`;
+${ctx ? `\nThe user currently has this mail open:\n${ctx.text}` : ""}${context.box ? `\nThe user is looking at the list "${context.box}".` : ""}${
+    context.automation
+      ? `\n\nThis turn was started by the automation "${context.automation.name}" on its schedule – the user is not watching and cannot answer questions. Do the whole task now, without asking back. ${
+          context.automation.apply
+            ? "The user allowed this automation to act: propose_actions and propose_paperless are carried out immediately. Be careful – change only what clearly fits the task, leave a mail alone when unsure, and never delete what might matter (invoices, contracts, personal mail). Folders are only deleted when empty."
+            : "Your proposals wait until the user confirms them later in this chat."
+        } End with a short report: what you found, what you ${context.automation.apply ? "did" : "prepared"}, and anything the user should look at.`
+      : ""
+  }`;
 
   const MAX_ROUNDS = 40;
   for (let round = 0; round < MAX_ROUNDS; round++) {
@@ -760,9 +821,17 @@ ${ctx ? `\nThe user currently has this mail open:\n${ctx.text}` : ""}${context.b
             const { actions, problems } = cleanProposal(userId, (Array.isArray(a.actions) ? a.actions : []) as Record<string, unknown>[]);
             if (actions.some((x) => x.ids.length || x.action === "create_folder" || x.action === "delete_folder")) {
               const all = [...new Set(actions.flatMap((x) => x.ids))];
-              emit({ type: "proposal", id: u.id, title: String(a.title ?? ""), actions, total: all.length, mails: rows(userId, all.slice(0, 60)).map(summaryOf) });
-              out = `Shown to the user with a confirm button (${all.length} mails). Not applied yet.${problems.length ? ` Skipped: ${problems.join("; ")}` : ""}`;
+              const mails = rows(userId, all.slice(0, 60)).map(summaryOf);
               result = all.length;
+              if (context.automation?.apply) {
+                const r = await executeProposal(userId, actions);
+                emit({ type: "proposal", id: u.id, title: String(a.title ?? ""), actions, total: all.length, mails, state: "applied", auto: true, failed: r.failed });
+                out = `Carried out: ${r.done.join("; ") || "nothing"}.${r.failed.length ? ` Not done: ${r.failed.join("; ")}.` : ""}${problems.length ? ` Skipped: ${problems.join("; ")}` : ""}`;
+                ok = !r.failed.length || !!r.done.length;
+                break;
+              }
+              emit({ type: "proposal", id: u.id, title: String(a.title ?? ""), actions, total: all.length, mails });
+              out = `Shown to the user with a confirm button (${all.length} mails). Not applied yet.${problems.length ? ` Skipped: ${problems.join("; ")}` : ""}`;
             } else {
               out = `Nothing valid in that proposal. ${problems.join("; ")}`;
               ok = false;
@@ -826,7 +895,25 @@ ${found.mails
               });
             }
             result = items.length;
-            if (items.length) {
+            if (items.length && context.automation?.apply) {
+              // Unattended: hand the documents to Paperless right away (it files them in the background).
+              const results: Record<number, "pending" | "failed"> = {};
+              for (const [i, x] of items.entries()) {
+                try {
+                  await archive.send(
+                    userId, x.mailId, x.part,
+                    { title: x.title || undefined, created: x.created ?? undefined, tags: x.tags.map((g) => g.id), correspondent: x.correspondent?.id ?? null, documentType: x.documentType?.id ?? null },
+                    "assistant",
+                  );
+                  results[i] = "pending";
+                } catch {
+                  results[i] = "failed";
+                }
+              }
+              const bad = Object.values(results).filter((v) => v === "failed").length;
+              emit({ type: "paperless", id: u.id, title: String(a.title ?? ""), items, state: "applied", results, auto: true });
+              out = `Sent ${items.length - bad} documents to Paperless${bad ? `, ${bad} failed` : ""}.`;
+            } else if (items.length) {
               emit({ type: "paperless", id: u.id, title: String(a.title ?? ""), items });
               out = `Shown ${items.length} documents to the user with a confirm button. Not sent yet.`;
             } else out = "No valid PDFs in that proposal (wrong ids/parts, or already sent).";

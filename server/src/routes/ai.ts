@@ -5,6 +5,7 @@ import { requireUser, type AppEnv } from "../auth.js";
 import { AiError, keyHint, models, ready, saveSettings, settings, usage, type AiConfig } from "../ai/claude.js";
 import { analyze, ping, triage, write, type AssistantEvent } from "../ai/features.js";
 import * as chats from "../ai/chats.js";
+import * as automations from "../ai/automations.js";
 import { row } from "../ai/context.js";
 
 const configSchema = z
@@ -107,6 +108,16 @@ export const aiRoutes = new Hono<AppEnv>()
       await write(user.id, b, (t) => emit({ type: "text", text: t }), signal);
     });
   })
+  // ---- automations (ai/automations.ts) ----
+  .get("/automations", (c) => c.json(automations.list(c.get("user").id)))
+  .post("/automations", async (c) => c.json(automations.create(c.get("user").id, automations.inputSchema.parse(await c.req.json())), 201))
+  .patch("/automations/:id", async (c) => c.json(automations.update(c.get("user").id, Number(c.req.param("id")), automations.patchSchema.parse(await c.req.json()))))
+  .delete("/automations/:id", (c) => {
+    automations.remove(c.get("user").id, Number(c.req.param("id")));
+    return c.json({ ok: true });
+  })
+  .post("/automations/:id/run", (c) => c.json({ chatId: automations.start(c.get("user").id, Number(c.req.param("id"))) }))
+
   // ---- assistant chats (run on the server, see ai/chats.ts) ----
   .get("/chats", (c) => c.json(chats.list(c.get("user").id)))
   .post("/chats", async (c) => {
@@ -114,7 +125,7 @@ export const aiRoutes = new Hono<AppEnv>()
     const b = z.object({ text: z.string().trim().min(1).max(20000), messageId: z.number().int().nullable().optional(), box: z.string().max(60).optional() }).parse(await c.req.json());
     ready(user.id);
     const id = chats.create(user.id, b.messageId && row(user.id, b.messageId) ? b.messageId : null);
-    chats.send(user.id, id, b.text, b.box);
+    chats.send(user.id, id, b.text, { box: b.box });
     return c.json(chats.get(user.id, id), 201);
   })
   .get("/chats/:id", (c) => c.json(chats.get(c.get("user").id, c.req.param("id"))))
@@ -122,7 +133,7 @@ export const aiRoutes = new Hono<AppEnv>()
     const user = c.get("user");
     const b = z.object({ text: z.string().trim().min(1).max(20000), box: z.string().max(60).optional() }).parse(await c.req.json());
     ready(user.id);
-    chats.send(user.id, c.req.param("id"), b.text, b.box);
+    chats.send(user.id, c.req.param("id"), b.text, { box: b.box });
     return c.json(chats.get(user.id, c.req.param("id")));
   })
   .get("/chats/:id/events", (c) => {
