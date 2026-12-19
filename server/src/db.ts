@@ -451,6 +451,55 @@ const migrations: string[] = [
   );
   ALTER TABLE ai_chats ADD COLUMN automation_id INTEGER;
   `,
+  // 15: remote access for AI apps (MCP): OAuth clients (dynamic registration), one-time codes, connections (grants)
+  //     with their permissions, hashed tokens (access/refresh/key) and a log of what each connection did
+  `
+  CREATE TABLE mcp_clients (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    redirect_uris TEXT NOT NULL,
+    secret_hash TEXT,
+    created_at INTEGER NOT NULL
+  );
+  CREATE TABLE mcp_codes (
+    code_hash TEXT PRIMARY KEY,
+    client_id TEXT NOT NULL,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    redirect_uri TEXT NOT NULL,
+    challenge TEXT NOT NULL,
+    scopes TEXT NOT NULL,
+    expires_at INTEGER NOT NULL
+  );
+  CREATE TABLE mcp_grants (
+    id INTEGER PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    client_id TEXT,
+    kind TEXT NOT NULL,
+    name TEXT NOT NULL,
+    scopes TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    last_used_at INTEGER
+  );
+  CREATE INDEX mcp_grants_user ON mcp_grants(user_id);
+  CREATE TABLE mcp_tokens (
+    hash TEXT PRIMARY KEY,
+    grant_id INTEGER NOT NULL REFERENCES mcp_grants(id) ON DELETE CASCADE,
+    type TEXT NOT NULL,
+    expires_at INTEGER
+  );
+  CREATE INDEX mcp_tokens_grant ON mcp_tokens(grant_id);
+  CREATE TABLE mcp_log (
+    id INTEGER PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    grant_id INTEGER,
+    grant_name TEXT NOT NULL,
+    tool TEXT NOT NULL,
+    detail TEXT NOT NULL DEFAULT '',
+    ok INTEGER NOT NULL,
+    at INTEGER NOT NULL
+  );
+  CREATE INDEX mcp_log_user ON mcp_log(user_id, at DESC);
+  `,
 ];
 
 function migrate() {

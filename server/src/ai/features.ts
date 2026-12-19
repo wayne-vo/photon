@@ -228,7 +228,7 @@ const BOXES: Record<string, string> = {
   all: "f.role NOT IN ('trash','junk','all','flagged','important')",
 };
 
-function searchMail(userId: string, a: { query?: string; from?: string; box?: string; after?: string; before?: string; limit?: number }) {
+export function searchMail(userId: string, a: { query?: string; from?: string; box?: string; after?: string; before?: string; limit?: number }) {
   const cond: string[] = [BOXES[a.box ?? "all"] ?? BOXES.all];
   const params: (string | number)[] = [userId];
   if (a.from) {
@@ -266,7 +266,7 @@ function searchMail(userId: string, a: { query?: string; from?: string; box?: st
   return rows(userId, ids);
 }
 
-function calendar(userId: string, a: { from?: string; to?: string }) {
+export function calendar(userId: string, a: { from?: string; to?: string }) {
   const from = Date.parse(a.from ?? "") || Date.now();
   let to = Date.parse(a.to ?? "") || from + 7 * 864e5;
   if (to <= from) to = from + 864e5;
@@ -308,7 +308,7 @@ function calendar(userId: string, a: { from?: string; to?: string }) {
 
 const ACTIONS_ALL = ["archive", "delete", "seen", "unseen", "flag", "unflag", "move", "spam", "create_folder", "delete_folder"] as const;
 
-const TOOLS: Tool[] = [
+export const TOOLS: Tool[] = [
   {
     name: "search_mail",
     description: "Search the user's mail (all mailboxes). Returns one line per mail with its id. Combine filters; query is full-text (words are OR-ed, prefix match).",
@@ -470,13 +470,13 @@ export interface AssistantContext {
   automation?: { id: number; name: string; apply: boolean };
 }
 
-type CleanAction = ReturnType<typeof cleanProposal>["actions"][number];
+export type CleanAction = ReturnType<typeof cleanProposal>["actions"][number];
 
 /**
  * Carries out a checked proposal on the server – only for automations the user allowed to act by themselves.
  * Folders are deleted only when they are empty by then; everything else as the app would do it.
  */
-async function executeProposal(userId: string, actions: CleanAction[]) {
+export async function executeProposal(userId: string, actions: CleanAction[]) {
   const done: string[] = [];
   const failed: string[] = [];
   const created = new Map<string, number>();
@@ -561,7 +561,7 @@ function matchIds(userId: string, m: Record<string, unknown>) {
 }
 
 /** Folders with how many mails they hold (on the server and cached in Photon) and who writes most. */
-function mailboxStats(userId: string, a: { folderId?: number }) {
+export function mailboxStats(userId: string, a: { folderId?: number }) {
   const folders = all<{ id: number; path: string; role: string; total: number; complete: number; account_id: number; email: string; label: string; n: number; unread: number; oldest: number | null; newest: number | null }>(
     `SELECT f.id, f.path, f.role, f.total, f.complete, f.account_id, a.email, a.label, COUNT(m.id) AS n, COALESCE(SUM(m.seen = 0), 0) AS unread, MIN(m.date) AS oldest, MAX(m.date) AS newest
      FROM folders f JOIN accounts a ON a.id = f.account_id LEFT JOIN messages m ON m.folder_id = f.id
@@ -595,7 +595,7 @@ function mailboxStats(userId: string, a: { folderId?: number }) {
 const ACTIONS = ["archive", "delete", "seen", "unseen", "flag", "unflag", "move", "spam"];
 
 /** Checks a propose_actions call and turns selectors into mail ids. */
-function cleanProposal(userId: string, acts: Record<string, unknown>[]) {
+export function cleanProposal(userId: string, acts: Record<string, unknown>[]) {
   const out: { action: string; ids: number[]; mids?: string[]; folderId?: number; folder?: string; newFolder?: string; accountId?: number; name?: string; count?: number }[] = [];
   const own = (id: number) =>
     one<{ id: number; path: string; role: string; account_id: number }>("SELECT f.id, f.path, f.role, f.account_id FROM folders f JOIN accounts a ON a.id = f.account_id WHERE f.id = ? AND a.user_id = ?", id, userId);
@@ -664,6 +664,65 @@ function cleanProposal(userId: string, acts: Record<string, unknown>[]) {
   const rank = (a: string) => (a === "create_folder" ? 0 : a === "delete_folder" ? 2 : 1);
   out.sort((a, b) => rank(a.action) - rank(b.action));
   return { actions: out, problems };
+}
+
+/** Mails with PDFs not sent to Paperless yet, as text for Claude (with the user's Paperless lists). */
+export async function findPdfs(userId: string, a: Record<string, unknown>) {
+  if (!paperless.settings(userId).configured) {
+    return { text: "Paperless is not connected. Tell the user to connect it in Settings → Files & Paperless first.", count: 0 };
+  }
+  const found = archive.candidates(userId, { days: Number(a.days) || 30, query: a.query ? String(a.query) : undefined, from: a.from ? String(a.from) : undefined });
+  const lists = await paperless.lists(userId);
+  const names = (l: { name: string }[]) => JSON.stringify(l.slice(0, 300).map((x) => x.name));
+  const kb = (n: number) => (n > 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+  const text = `Paperless lists – tags: ${names(lists.tags)}; correspondents: ${names(lists.correspondents)}; document types: ${names(lists.documentTypes)}
+
+${found.mails.length} mails from the last ${found.days} days with PDFs not in Paperless yet${found.alreadySent ? ` (${found.alreadySent} PDFs left out: already sent before)` : ""}:
+${found.mails
+  .map((m) => `<mail id="${m.id}">${new Date(m.date).toISOString().slice(0, 10)} | ${m.fromName ? `${m.fromName} <${m.from}>` : m.from} | ${m.subject}\n${m.preview.replace(/\s+/g, " ").slice(0, 160)}\n${m.pdfs.map((p) => `  part ${p.part}: ${p.name} (${kb(p.size)})`).join("\n")}</mail>`)
+  .join("\n") || "None."}`;
+  return { text, count: found.mails.length };
+}
+
+/** Checks Claude's Paperless items: own mails, real PDF parts, not sent yet; names matched to the user's lists. */
+export async function paperlessItems(userId: string, rawItems: unknown) {
+  const s = paperless.settings(userId);
+  if (!s.configured) {
+    return null;
+  }
+  const lists = await paperless.lists(userId);
+  const find = (l: { id: number; name: string }[], n: unknown) => l.find((x) => x.name.toLowerCase() === String(n ?? "").trim().toLowerCase()) ?? null;
+  const raw = (Array.isArray(rawItems) ? rawItems : []).slice(0, 120) as Record<string, unknown>[];
+  const done = archive.sentKeys(userId, raw.map((x) => Number(x.mailId)));
+  const items = [];
+  for (const x of raw) {
+    const m = row(userId, Number(x.mailId));
+    if (!m) continue;
+    const part = String(x.part ?? "");
+    if (done.has(`${m.id}:${part}`)) continue;
+    const st = one<{ structure: string }>("SELECT structure FROM messages WHERE id = ?", m.id);
+    const att = part === archive.MAIL_PDF ? null : archive.pdfParts(st?.structure ?? "").find((p) => p.part === part);
+    if (part !== archive.MAIL_PDF && !att) continue;
+    const corr = find(lists.correspondents, x.correspondent) ?? lists.correspondents.find((c) => c.id === s.config.correspondent) ?? null;
+    const type = find(lists.documentTypes, x.documentType) ?? lists.documentTypes.find((c) => c.id === s.config.documentType) ?? null;
+    const tagIds = [...new Set([...s.config.tags, ...(Array.isArray(x.tags) ? x.tags : []).map((t) => find(lists.tags, t)?.id).filter((t): t is number => !!t)])];
+    const created = /^\d{4}-\d{2}-\d{2}$/.test(String(x.created ?? "")) ? String(x.created) : s.config.mailDate ? archive.mailDate(userId, m.id) ?? null : null;
+    items.push({
+      mailId: m.id,
+      part,
+      file: att ? att.name : `${archive.fileName(m.subject)}.pdf`,
+      subject: m.subject,
+      fromName: m.from_name,
+      from: m.from_addr,
+      date: m.date,
+      title: String(x.title ?? "").slice(0, 128),
+      correspondent: corr ? { id: corr.id, name: corr.name } : null,
+      documentType: type ? { id: type.id, name: type.name } : null,
+      tags: tagIds.map((id) => ({ id, name: lists.tags.find((t) => t.id === id)?.name ?? String(id) })),
+      created,
+    });
+  }
+  return { items };
 }
 
 /** Step names for the progress list (the app labels them). */
@@ -843,61 +902,18 @@ ${ctx ? `\nThe user currently has this mail open:\n${ctx.text}` : ""}${context.b
             break;
           }
           case "find_pdfs": {
-            if (!paperless.settings(userId).configured) {
-              out = "Paperless is not connected. Tell the user to connect it in Settings → Files & Paperless first.";
-              break;
-            }
-            const found = archive.candidates(userId, { days: Number(a.days) || 30, query: a.query ? String(a.query) : undefined, from: a.from ? String(a.from) : undefined });
-            const lists = await paperless.lists(userId);
-            const names = (l: { name: string }[]) => JSON.stringify(l.slice(0, 300).map((x) => x.name));
-            const kb = (n: number) => (n > 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
-            result = found.mails.length;
-            out = `Paperless lists – tags: ${names(lists.tags)}; correspondents: ${names(lists.correspondents)}; document types: ${names(lists.documentTypes)}
-
-${found.mails.length} mails from the last ${found.days} days with PDFs not in Paperless yet${found.alreadySent ? ` (${found.alreadySent} PDFs left out: already sent before)` : ""}:
-${found.mails
-  .map((m) => `<mail id="${m.id}">${new Date(m.date).toISOString().slice(0, 10)} | ${m.fromName ? `${m.fromName} <${m.from}>` : m.from} | ${m.subject}\n${m.preview.replace(/\s+/g, " ").slice(0, 160)}\n${m.pdfs.map((p) => `  part ${p.part}: ${p.name} (${kb(p.size)})`).join("\n")}</mail>`)
-  .join("\n") || "None."}`;
+            const r = await findPdfs(userId, a);
+            out = r.text;
+            result = r.count;
             break;
           }
           case "propose_paperless": {
-            const s = paperless.settings(userId);
-            if (!s.configured) {
+            const built = await paperlessItems(userId, a.items);
+            if (!built) {
               out = "Paperless is not connected.";
               break;
             }
-            const lists = await paperless.lists(userId);
-            const find = (l: { id: number; name: string }[], n: unknown) => l.find((x) => x.name.toLowerCase() === String(n ?? "").trim().toLowerCase()) ?? null;
-            const raw = (Array.isArray(a.items) ? a.items : []).slice(0, 120) as Record<string, unknown>[];
-            const done = archive.sentKeys(userId, raw.map((x) => Number(x.mailId)));
-            const items = [];
-            for (const x of raw) {
-              const m = row(userId, Number(x.mailId));
-              if (!m) continue;
-              const part = String(x.part ?? "");
-              if (done.has(`${m.id}:${part}`)) continue;
-              const st = one<{ structure: string }>("SELECT structure FROM messages WHERE id = ?", m.id);
-              const att = part === archive.MAIL_PDF ? null : archive.pdfParts(st?.structure ?? "").find((p) => p.part === part);
-              if (part !== archive.MAIL_PDF && !att) continue;
-              const corr = find(lists.correspondents, x.correspondent) ?? lists.correspondents.find((c) => c.id === s.config.correspondent) ?? null;
-              const type = find(lists.documentTypes, x.documentType) ?? lists.documentTypes.find((c) => c.id === s.config.documentType) ?? null;
-              const tagIds = [...new Set([...s.config.tags, ...(Array.isArray(x.tags) ? x.tags : []).map((t) => find(lists.tags, t)?.id).filter((t): t is number => !!t)])];
-              const created = /^\d{4}-\d{2}-\d{2}$/.test(String(x.created ?? "")) ? String(x.created) : s.config.mailDate ? archive.mailDate(userId, m.id) ?? null : null;
-              items.push({
-                mailId: m.id,
-                part,
-                file: att ? att.name : `${archive.fileName(m.subject)}.pdf`,
-                subject: m.subject,
-                fromName: m.from_name,
-                from: m.from_addr,
-                date: m.date,
-                title: String(x.title ?? "").slice(0, 128),
-                correspondent: corr ? { id: corr.id, name: corr.name } : null,
-                documentType: type ? { id: type.id, name: type.name } : null,
-                tags: tagIds.map((id) => ({ id, name: lists.tags.find((t) => t.id === id)?.name ?? String(id) })),
-                created,
-              });
-            }
+            const { items } = built;
             result = items.length;
             if (items.length && context.automation?.apply) {
               // Unattended: hand the documents to Paperless right away (it files them in the background).

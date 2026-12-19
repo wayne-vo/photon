@@ -1,5 +1,5 @@
 import { NavLink, Navigate, Outlet, useLocation, useNavigate } from "react-router";
-import { PanelLeft, BookUser, FileStack, Camera, Filter, Sparkles, ChevronLeft, ChevronRight, Info, KeyRound, LogOut, Mail, Palette, SlidersHorizontal, User, Users } from "lucide-react";
+import { Plug, PanelLeft, BookUser, FileStack, Camera, Filter, Sparkles, ChevronLeft, ChevronRight, Info, KeyRound, LogOut, Mail, Palette, SlidersHorizontal, User, Users } from "lucide-react";
 import { useMe } from "@/lib/api";
 import { useT, type MessageKey } from "@/lib/i18n";
 import { useNavLayout } from "@/lib/navLayout";
@@ -21,6 +21,7 @@ function useGroups() {
         { to: "navigation", key: "settings.navigation", icon: PanelLeft, color: "#4f46e5" },
         { to: "rules", key: "settings.rules", icon: Filter, color: "#d68a00" },
         { to: "claude", key: "settings.claude", icon: Sparkles, color: "#c2410c" },
+        { to: "remote", key: "settings.remote", icon: Plug, color: "#ea580c" },
         { to: "dav", key: "settings.dav", icon: BookUser, color: "#0d9488" },
         { to: "files", key: "settings.files", icon: FileStack, color: "#7c3aed" },
         { to: "security", key: "settings.security", icon: KeyRound, color: "#17a673" },

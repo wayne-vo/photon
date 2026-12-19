@@ -20,6 +20,7 @@ import { aiRoutes } from "./routes/ai.js";
 import { AiError, pruneCache } from "./ai/claude.js";
 import { filesRoutes } from "./routes/files.js";
 import { paperlessRoutes } from "./routes/paperless.js";
+import { mcpApi, mcpRoot } from "./mcp/server.js";
 import { PaperlessError } from "./paperless.js";
 import * as dav from "./dav/sync.js";
 import { MailError } from "./mail/credentials.js";
@@ -53,11 +54,14 @@ const api = new Hono<AppEnv>()
   .route("/dav", davRoutes)
   .route("/ai", aiRoutes)
   .route("/files", filesRoutes)
-  .route("/paperless", paperlessRoutes);
+  .route("/paperless", paperlessRoutes)
+  .route("/mcp", mcpApi);
 
 api.notFound((c) => c.json({ error: "not_found" }, 404));
 
 app.route("/api", api);
+// Remote access for AI apps: /mcp, /oauth/*, /.well-known/* (Bearer tokens, no cookies).
+app.route("/", mcpRoot);
 
 app.onError((err, c) => {
   if (err instanceof HTTPException) return c.json({ error: err.message }, err.status);
