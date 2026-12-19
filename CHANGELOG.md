@@ -20,6 +20,8 @@ All notable changes to Photon. Versions follow [Semantic Versioning](https://sem
   time, instead of a bare "No mail"
 
 ### Fixed
+- iPhone web app: a long press on a chat in Claude's chat list (or on a mail shown in a chat) opened the menu and
+  also started selecting text
 - Claude assistant could stop silently after "I'll look at your folders first": long answers were cut off and the turn
   ended without a word, and Claude forgot its own tool work between messages
 - Computer/iPad: picking another mailbox in the sidebar while a folder was open jumped straight back to the old

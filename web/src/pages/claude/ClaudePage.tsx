@@ -94,7 +94,7 @@ function MailList({ mails, max = 8 }: { mails: MailRef[]; max?: number }) {
   const [all, setAll] = useState(false);
   const shown = all ? mails : mails.slice(0, max);
   return (
-    <div className="overflow-hidden rounded-2xl border border-line bg-surface">
+    <div className="overflow-hidden rounded-2xl border border-line bg-surface select-none [-webkit-touch-callout:none] [-webkit-user-select:none]">
       {shown.map((m, i) => (
         <Link
           key={m.id}
@@ -472,7 +472,8 @@ function ChatList({ current, onPick, onNew }: { current: string | null; onPick: 
     },
   ];
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    // Long press opens the menu – iOS must not start selecting text or show its link callout as well.
+    <div className="flex h-full min-h-0 flex-col select-none [-webkit-touch-callout:none] [-webkit-user-select:none]">
       <div className="p-3">
         <Button className="w-full" icon={<Plus className="size-4" />} onClick={onNew}>
           {t("ai.chat.new")}
