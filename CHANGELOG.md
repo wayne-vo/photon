@@ -6,6 +6,7 @@ All notable changes to Photon. Versions follow [Semantic Versioning](https://sem
 ## [Unreleased]
 
 ### Fixed
+- Dark mode: no more black band and blue gradient at the top – the page background is one flat colour.
 - iPad and other touch screens: mails can be dragged onto folders with a finger – long press until the mail lifts,
   then drag it onto a folder (selected mails move together). Letting go without moving still opens the menu; on the
   iPhone, where no folder is in sight, the long press opens the menu as before.
