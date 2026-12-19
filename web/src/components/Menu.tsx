@@ -14,21 +14,45 @@ export interface MenuItem {
   items?: MenuItem[];
 }
 
-/** A small popup menu at a point (right click, long press, "…" buttons). */
-export function Menu({ x, y, items, onClose }: { x: number; y: number; items: MenuItem[]; onClose: () => void }) {
+/** Where a bubble menu points: it opens above this box, its tail on `tipX` (default: the box's middle). */
+export interface MenuAnchor {
+  left: number;
+  right: number;
+  top: number;
+  tipX?: number;
+}
+
+/**
+ * A small popup menu at a point (right click, long press, "…" buttons).
+ * With `anchor` it opens as a speech bubble above that box instead (tab bar: the thumb stays clear of it).
+ */
+export function Menu({ x, y, items, anchor, onClose }: { x: number; y: number; items: MenuItem[]; anchor?: MenuAnchor; onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
   const [list, setList] = useState(items);
-  const [pos, setPos] = useState({ left: x, top: y });
+  const [pos, setPos] = useState({ left: x, top: y, tip: 0 });
   useEffect(() => setList(items), [items]);
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const r = el.getBoundingClientRect();
+    // offsetWidth/Height: the real size – getBoundingClientRect would include the opening animation's scale.
+    const r = { width: el.offsetWidth, height: el.offsetHeight };
+    if (anchor) {
+      const tipX = anchor.tipX ?? (anchor.left + anchor.right) / 2;
+      const left = Math.max(8, Math.min(tipX - r.width / 2, window.innerWidth - r.width - 8));
+      setPos({
+        left,
+        top: Math.max(8, anchor.top - r.height - 18),
+        // The tail stays on the finger even when the bubble is pushed in from the screen edge.
+        tip: Math.max(22, Math.min(tipX - left, r.width - 22)),
+      });
+      return;
+    }
     setPos({
       left: Math.max(8, Math.min(x, window.innerWidth - r.width - 8)),
       top: Math.max(8, Math.min(y, window.innerHeight - r.height - 8)),
+      tip: 0,
     });
-  }, [x, y, list]);
+  }, [x, y, anchor, list]);
   useEffect(() => {
     const key = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     document.addEventListener("keydown", key, true);
@@ -38,10 +62,10 @@ export function Menu({ x, y, items, onClose }: { x: number; y: number; items: Me
     <div className="fixed inset-0 z-[90]" onPointerDown={(e) => e.target === e.currentTarget && onClose()} onContextMenu={(e) => { e.preventDefault(); onClose(); }}>
       <div
         ref={ref}
-        role="menu"
-        style={{ left: pos.left, top: pos.top }}
-        className="absolute max-h-[70vh] min-w-[220px] max-w-[300px] overflow-y-auto rounded-2xl border border-line glass p-1.5 shadow-float animate-fade-up"
+        style={{ left: pos.left, top: pos.top, transformOrigin: anchor ? `${pos.tip}px calc(100% + 10px)` : undefined }}
+        className={cn("absolute min-w-[220px] max-w-[300px]", anchor ? "animate-bubble" : "animate-fade-up")}
       >
+      <div role="menu" className="max-h-[70vh] overflow-y-auto rounded-2xl border border-line glass p-1.5 shadow-float">
         {list.map((it, i) => (
           <div key={i}>
             {it.separator && <div className="my-1 h-px bg-line" />}
@@ -65,6 +89,15 @@ export function Menu({ x, y, items, onClose }: { x: number; y: number; items: Me
           </div>
         ))}
       </div>
+        {anchor && (
+          // The tail: a turned square, only its lower half shown, so the bubble's glass isn't doubled.
+          <span
+            aria-hidden
+            style={{ left: pos.tip - 8, clipPath: "polygon(100% 0, 100% 100%, 0 100%)" }}
+            className="absolute -bottom-[8px] size-4 rotate-45 border-r border-b border-line glass"
+          />
+        )}
+      </div>
     </div>,
     document.body,
   );
@@ -86,11 +119,11 @@ export function useMenu() {
 // Every place with a right-click menu calls `showMenu` (or spreads `contextMenu(...)` onto an element);
 // <MenuHost /> in the Shell draws it. New features: think about what a right click (long press on touch) should offer.
 
-type MenuState = { x: number; y: number; items: MenuItem[] } | null;
+type MenuState = { x: number; y: number; items: MenuItem[]; anchor?: MenuAnchor } | null;
 let menuState: MenuState = null;
 const menuListeners = new Set<() => void>();
-export function showMenu(x: number, y: number, items: MenuItem[]) {
-  menuState = items.length ? { x, y, items } : null;
+export function showMenu(x: number, y: number, items: MenuItem[], anchor?: MenuAnchor) {
+  menuState = items.length ? { x, y, items, anchor } : null;
   menuListeners.forEach((l) => l());
 }
 export function hideMenu() {
@@ -107,29 +140,41 @@ export function MenuHost() {
   return m ? <Menu {...m} onClose={hideMenu} /> : null;
 }
 
-/** Handlers for an element: right click on a computer, long press on touch screens. */
-export function contextMenu(items: () => MenuItem[] | null | undefined) {
+/**
+ * Handlers for an element: right click on a computer, long press on touch screens.
+ * `above`: open as a bubble above the element (or above the closest element matching the selector,
+ * e.g. the whole tab bar), pointing at the element – for things at the bottom edge under the thumb.
+ */
+export function contextMenu(items: () => MenuItem[] | null | undefined, opts?: { above?: boolean | string }) {
   let timer: number | undefined;
   let fired = false;
-  const open = (x: number, y: number) => {
+  const open = (x: number, y: number, el?: Element) => {
     const list = items();
-    if (list?.length) showMenu(x, y, list);
+    if (!list?.length) return;
+    let anchor: MenuAnchor | undefined;
+    if (opts?.above && el) {
+      const r = el.getBoundingClientRect();
+      const box = typeof opts.above === "string" ? el.closest(opts.above)?.getBoundingClientRect() : undefined;
+      anchor = { left: r.left, right: r.right, top: Math.min(r.top, box?.top ?? r.top) };
+    }
+    showMenu(x, y, list, anchor);
   };
   return {
     onContextMenu: (e: RMouseEvent) => {
       e.preventDefault();
       e.stopPropagation();
-      open(e.clientX, e.clientY);
+      open(e.clientX, e.clientY, e.currentTarget);
     },
     onTouchStart: (e: RTouchEvent) => {
       fired = false;
       const p = e.touches[0];
+      const el = e.currentTarget;
       window.clearTimeout(timer);
       timer = window.setTimeout(() => {
         fired = true;
         // iOS starts selecting the word under the finger at the same moment – the menu wins.
         window.getSelection()?.removeAllRanges();
-        open(p.clientX, p.clientY);
+        open(p.clientX, p.clientY, el);
       }, 550);
     },
     onTouchMove: () => window.clearTimeout(timer),

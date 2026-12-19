@@ -3,6 +3,12 @@
 All notable changes to Photon. Versions follow [Semantic Versioning](https://semver.org); images are published as
 `ghcr.io/wayne-vo/photon:<version>`.
 
+## Unreleased
+
+### Changed
+- iPhone: the mailbox switcher (long press on the mail tab) opens as a bubble above the tab bar with a tail pointing at
+  the tab, so the thumb no longer covers it
+
 ## [0.1.1] – 2026-12-19
 
 ### Changed
