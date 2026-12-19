@@ -127,6 +127,9 @@ export interface MessageBody {
   contact: { vip: boolean; blocked: boolean; images: boolean };
   mailer: string | null;
   warnings: { kind: "name_address" | "brand" | "reply_to" | "links"; detail: string }[];
+  /** The user trusts this sender (or its whole domain): no warnings. */
+  trusted: "address" | "domain" | null;
+  senderDomain: string;
   invite: Invite | null;
 }
 

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Bell, FileText, Pencil, Plus, Trash2 } from "lucide-react";
+import { Bell, FileText, Pencil, Plus, ShieldCheck, Trash2 } from "lucide-react";
+import { contextMenu } from "@/components/Menu";
 import { api } from "@/lib/api";
 import { errorMessage, useT } from "@/lib/i18n";
 import { usePref } from "@/lib/prefs";
@@ -18,6 +19,65 @@ function Row({ title, hint, children }: { title: string; hint?: string; children
       </div>
       <div className="shrink-0">{children}</div>
     </div>
+  );
+}
+
+/** Senders without scam warnings (trusted from a mail's warning, or added here). */
+function TrustedSenders() {
+  const { t } = useT();
+  const qc = useQueryClient();
+  const q = useQuery({ queryKey: ["mail", "trusted"], queryFn: () => api<{ value: string; createdAt: number }[]>("/mail/trusted") });
+  const [value, setValue] = useState("");
+  const refresh = () => {
+    void qc.invalidateQueries({ queryKey: ["mail", "trusted"] });
+    void qc.invalidateQueries({ queryKey: ["mail", "message"] });
+  };
+  const add = async () => {
+    try {
+      await api("/mail/trusted", { body: { value } });
+      setValue("");
+      refresh();
+    } catch (e) {
+      toast({ text: errorMessage(t, e), tone: "danger" });
+    }
+  };
+  const remove = async (v: string) => {
+    await api(`/mail/trusted?value=${encodeURIComponent(v)}`, { method: "DELETE" }).catch(() => undefined);
+    refresh();
+  };
+  return (
+    <Section title={t("trust.title")} description={t("trust.intro")}>
+      <Card className="divide-y divide-line">
+        {q.data?.length ? (
+          q.data.map((x) => (
+            <div key={x.value} className="flex items-center gap-3 px-4 py-3" {...contextMenu(() => [{ label: t("trust.remove"), icon: <Trash2 />, danger: true, onClick: () => void remove(x.value) }])}>
+              <ShieldCheck className="size-4 shrink-0 text-success" />
+              <div className="min-w-0 flex-1 truncate text-[15px] font-semibold">
+                {x.value.startsWith("@") ? x.value.slice(1) : x.value}
+                {x.value.startsWith("@") && <span className="ml-2 text-[12.5px] font-normal text-subtle">{t("trust.whole")}</span>}
+              </div>
+              <button onClick={() => void remove(x.value)} title={t("trust.remove")} className="rounded-lg p-1.5 text-muted hover:bg-surface-2 hover:text-danger">
+                <Trash2 className="size-4" />
+              </button>
+            </div>
+          ))
+        ) : (
+          <p className="px-4 py-3.5 text-[14px] text-subtle">{t("trust.none")}</p>
+        )}
+        <form
+          className="flex gap-2 px-4 py-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (value.trim()) void add();
+          }}
+        >
+          <Input value={value} onChange={(e) => setValue(e.target.value)} placeholder={t("trust.add")} autoCapitalize="none" className="flex-1" />
+          <Button type="submit" variant="secondary" icon={<Plus className="size-4" />} disabled={!value.trim()}>
+            {t("common.add")}
+          </Button>
+        </form>
+      </Card>
+    </Section>
   );
 }
 
@@ -269,6 +329,7 @@ export function MailPrefsPage() {
         </Section>
       )}
       <Notifications />
+      <TrustedSenders />
       <Templates />
     </div>
   );

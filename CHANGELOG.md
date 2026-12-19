@@ -14,7 +14,8 @@ The first release.
 - New mail within seconds (IMAP IDLE), web push incl. iPhone home screen, VIP/quiet hours
 - Writing with signatures per address, templates, undo send, send later, follow-ups, offline outbox
 - Rules on the server, drag & drop, configurable swipe gestures, undo for everything, right-click menus everywhere
-- Phishing hints, tracking pixels removed, images through Photon, sender pictures and sender card
+- Phishing hints (with "trust this sender / domain" to silence them), tracking pixels removed, images through Photon,
+  sender pictures and sender card
 
 ### Contacts, calendar, tasks
 - CardDAV/CalDAV with Nextcloud, iCloud and any DAV server; month/week/list views, repeats, reminders

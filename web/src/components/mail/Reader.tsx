@@ -182,6 +182,27 @@ function MessageCard({ summary, expanded, onToggle, onReply }: { summary: Messag
   const [details, setDetails] = useState(false);
   const [store, setStore] = useState(false);
   const fileMenu = useMenu();
+  /** Trust this sender (or "@domain"): the warning goes, for this and all later mails. */
+  const trust = async (value: string) => {
+    try {
+      const r = await api<{ value: string }>("/mail/trusted", { body: { value } });
+      await qc.invalidateQueries({ queryKey: ["mail", "message"] });
+      void qc.invalidateQueries({ queryKey: ["mail", "trusted"] });
+      toast({
+        text: t("trust.done", { who: r.value.startsWith("@") ? r.value.slice(1) : r.value }),
+        action: {
+          label: t("mail.undo"),
+          run: async () => {
+            await api(`/mail/trusted?value=${encodeURIComponent(r.value)}`, { method: "DELETE" });
+            void qc.invalidateQueries({ queryKey: ["mail", "message"] });
+            void qc.invalidateQueries({ queryKey: ["mail", "trusted"] });
+          },
+        },
+      });
+    } catch (e) {
+      toast({ text: errorMessage(t, e), tone: "danger" });
+    }
+  };
   const body = useMessageBody(summary.id, images);
   const dark = useIsDark();
   const accounts = useAccounts();
@@ -303,6 +324,16 @@ function MessageCard({ summary, expanded, onToggle, onReply }: { summary: Messag
             ))}
           </ul>
           <p className="mt-1.5 text-[12.5px] text-muted">{t("phish.advice")}</p>
+          <div className="mt-2.5 flex flex-wrap gap-2">
+            <button onClick={() => void trust(m.from)} className="press rounded-xl border border-line bg-surface px-3 py-1.5 text-[13px] font-semibold text-fg hover:bg-surface-2">
+              {t("trust.sender")}
+            </button>
+            {b.senderDomain && (
+              <button onClick={() => void trust(`@${b.senderDomain}`)} className="press rounded-xl border border-line bg-surface px-3 py-1.5 text-[13px] font-semibold text-fg hover:bg-surface-2">
+                {t("trust.domain", { domain: b.senderDomain })}
+              </button>
+            )}
+          </div>
         </div>
       )}
 

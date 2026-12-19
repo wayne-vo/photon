@@ -405,6 +405,15 @@ const migrations: string[] = [
   );
   CREATE INDEX paperless_sent_task ON paperless_sent(user_id, task);
   `,
+  // 11: senders the user trusts – no phishing hints for them ("a@b.de" = one address, "@b.de" = the whole domain)
+  `
+  CREATE TABLE trusted_senders (
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    value TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (user_id, value)
+  );
+  `,
 ];
 
 function migrate() {
