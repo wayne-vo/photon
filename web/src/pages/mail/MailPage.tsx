@@ -19,6 +19,7 @@ import { Button, Spinner, cn } from "@/components/ui";
 import { MailboxNav, folderName } from "@/components/mail/MailboxNav";
 import { LoadMore, MessageRow, type SwipeKind } from "@/components/mail/MessageList";
 import { useFlipList } from "@/lib/motion";
+import { randomQuietQuote } from "@/lib/quietQuotes";
 import { useEdgeSwipe } from "@/lib/edgeSwipe";
 import { mailToItems, personExtras, Reader, useActionWithUndo } from "@/components/mail/Reader";
 import { NewFolderDialog } from "@/components/mail/FolderDialog";
@@ -123,6 +124,23 @@ function Outbox() {
         </div>
         );
       })}
+    </div>
+  );
+}
+
+/** Empty list: a short note plus a random quote about calm (new one each time the list is opened). */
+function QuietEmpty() {
+  const { t, locale } = useT();
+  const [q] = useState(randomQuietQuote);
+  const en = locale === "en";
+  return (
+    <div className="animate-rise-in flex flex-col items-center px-8 py-16 text-center">
+      <p className="text-[12.5px] font-semibold tracking-wide text-subtle uppercase">{t("mail.empty")}</p>
+      <blockquote className="mt-5 max-w-[34ch] font-display text-[17px] leading-relaxed text-muted italic">{en ? `“${q.en}”` : `„${q.de}“`}</blockquote>
+      <p className="mt-3 text-[13px] text-subtle">
+        {en ? (q.authorEn ?? q.author) : q.author}
+        <span className="opacity-70"> · {en ? q.source.en : q.source.de}</span>
+      </p>
     </div>
   );
 }
@@ -439,10 +457,14 @@ function ListPane({ box, activeId, onOpen, onMenu, menuLabel }: { box: string; a
         ) : list.isError ? (
           <div className="p-8 text-center text-[14px] text-danger">{errorMessage(t, list.error)}</div>
         ) : !messages.length ? (
-          <div className="flex flex-col items-center gap-2 py-16 text-center text-muted">
-            <Inbox className="size-10 opacity-40" />
-            <p className="text-[14.5px]">{searching ? t("mail.noHits") : t("mail.empty")}</p>
-          </div>
+          searching ? (
+            <div className="flex flex-col items-center gap-2 py-16 text-center text-muted">
+              <Inbox className="size-10 opacity-40" />
+              <p className="text-[14.5px]">{t("mail.noHits")}</p>
+            </div>
+          ) : (
+            <QuietEmpty key={box} />
+          )
         ) : (
           <div ref={listRef} className="relative isolate">
             {messages.map((m) => (

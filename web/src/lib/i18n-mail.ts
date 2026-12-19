@@ -48,7 +48,7 @@ export const mailDe = {
   "mail.searchResults": "Suchergebnisse",
   "mail.searchServer": "Auch auf dem Server suchen",
   "mail.noHits": "Keine Treffer",
-  "mail.empty": "Keine E-Mails",
+  "mail.empty": "Keine neuen E-Mails",
   "mail.onlyUnread": "Nur ungelesene",
   "mail.refresh": "Jetzt abrufen",
   "mail.checking": "Postfächer werden abgefragt …",
