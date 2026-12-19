@@ -392,6 +392,11 @@ export const extraDe = {
   "navLayout.drag": "Ziehen zum Verschieben",
   "navLayout.mailbox": "Postfach",
   "navLayout.more": "Weitere",
+  "accountIcon.title": "Symbol für {name}",
+  "accountIcon.auto": "Automatisch (nach Anbieter)",
+  "accountIcon.brands": "Anbieter",
+  "accountIcon.symbols": "Symbole",
+  "accountIcon.change": "Symbol ändern …",
 };
 export const extraEn: Record<keyof typeof extraDe, string> = {
   "common.ok": "OK",
@@ -786,4 +791,9 @@ export const extraEn: Record<keyof typeof extraDe, string> = {
   "navLayout.drag": "Drag to move",
   "navLayout.mailbox": "Mailbox",
   "navLayout.more": "More",
+  "accountIcon.title": "Symbol for {name}",
+  "accountIcon.auto": "Automatic (by provider)",
+  "accountIcon.brands": "Providers",
+  "accountIcon.symbols": "Symbols",
+  "accountIcon.change": "Change symbol …",
 };

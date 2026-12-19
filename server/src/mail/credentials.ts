@@ -10,6 +10,7 @@ export interface AccountRow {
   user_id: string;
   email: string;
   name: string;
+  icon: string;
   label: string;
   color: string;
   provider: string;

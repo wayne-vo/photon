@@ -4,6 +4,7 @@ import { useMe } from "@/lib/api";
 import { useT, type MessageKey } from "@/lib/i18n";
 import { accountName, scopePath, setScope, type MailScope } from "@/lib/mail";
 import { useNavLayout } from "@/lib/navLayout";
+import { AccountIcon } from "@/components/mail/AccountIcon";
 import { MyAvatar, useLogout } from "@/components/Shell";
 import { PageHeader, cn } from "@/components/ui";
 
@@ -108,9 +109,7 @@ function PhoneApps() {
         return (
           <button key={e.key} onClick={() => pick(a ? a.id : "all")} className={cls(i)}>
             {a ? (
-              <span className="inline-flex size-7 items-center justify-center rounded-lg text-[13px] font-bold text-white" style={{ background: a.color }}>
-                {accountName(a, accounts).slice(0, 1).toUpperCase()}
-              </span>
+              <span className="inline-flex size-7 items-center justify-center rounded-lg bg-accent-gradient text-white"><AccountIcon account={a} className="size-4" strokeWidth={2.2} /></span>
             ) : (
               <span className="inline-flex size-7 items-center justify-center rounded-lg bg-accent-gradient text-white"><Layers className="size-4" strokeWidth={2.2} /></span>
             )}

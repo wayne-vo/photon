@@ -21,6 +21,8 @@ export interface Account {
   name: string;
   label: string;
   color: string;
+  /** Sidebar symbol (`AccountIcon`); empty = from the provider. */
+  icon: string;
   provider: string;
   area: Area;
   enabled: boolean;
