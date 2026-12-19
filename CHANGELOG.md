@@ -5,6 +5,12 @@ All notable changes to Photon. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+### Added
+- Claude automations (Settings → Claude): a free instruction that runs on its own – daily, on chosen weekdays,
+  monthly or every few hours. Each run is a chat; optionally Claude carries out its proposals right away (moving,
+  archiving, deleting to the trash, Paperless), and a push notification brings its summary. Run now, pause, edit and
+  delete via the list or right click
+
 ### Changed
 - Claude assistant: chats run on the server – leave the page, lock the phone or reload, Claude keeps working and the
   chat picks up where it is. Old chats are listed beside the chat (phone: history button), with rename and delete on

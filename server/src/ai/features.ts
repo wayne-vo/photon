@@ -7,6 +7,7 @@ import { line, mailText, persona, row, rows, styleHint, threadText } from "./con
 import * as archive from "../mail/archive.js";
 import * as paperless from "../paperless.js";
 import * as sync from "../mail/sync.js";
+import { currentIds } from "../mail/resolve.js";
 
 // ---- summary + reply ideas -------------------------------------------------------------------------
 
@@ -501,8 +502,11 @@ async function executeProposal(userId: string, actions: CleanAction[]) {
         continue;
       }
       const target = a.folderId ?? (a.newFolder ? created.get(`${a.accountId}:${a.newFolder}`) : undefined);
-      for (let i = 0; i < a.ids.length; i += 500) {
-        const ids = a.ids.slice(i, i + 500);
+      // An earlier step may have moved some of these mails (new ids): find them again.
+      const cur = currentIds(userId, a.ids, a.mids);
+      if (cur.missing) failed.push(`${a.action}: ${cur.missing} mails were gone already`);
+      for (let i = 0; i < cur.ids.length; i += 500) {
+        const ids = cur.ids.slice(i, i + 500);
         if (a.action === "seen" || a.action === "unseen") await sync.setFlag(userId, ids, "seen", a.action === "seen");
         else if (a.action === "flag" || a.action === "unflag") await sync.setFlag(userId, ids, "flagged", a.action === "flag");
         else if (a.action === "archive") await sync.move(userId, ids, "archive");
@@ -513,7 +517,7 @@ async function executeProposal(userId: string, actions: CleanAction[]) {
           await sync.move(userId, ids, target);
         }
       }
-      done.push(`${a.action} ${a.ids.length} mails${a.folder ? ` → ${a.folder}` : ""}`);
+      done.push(`${a.action} ${cur.ids.length} mails${a.folder ? ` → ${a.folder}` : ""}`);
     } catch (e) {
       failed.push(`${a.action}${a.folder ? ` ${a.folder}` : ""}: ${(e as Error).message}`);
     }
