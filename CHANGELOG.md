@@ -3,7 +3,7 @@
 All notable changes to Photon. Versions follow [Semantic Versioning](https://semver.org); images are published as
 `ghcr.io/wayne-vo/photon:<version>`.
 
-## [Unreleased]
+## [0.2.1] – 2026-12-19
 
 ### Fixed
 - iPhone/iPad: the keyboard no longer pushes the whole page up (mail header and search left the screen). The window
@@ -102,5 +102,7 @@ The first release.
 - Password, TOTP two-factor and passkeys; emergency CLI (reset password / 2FA)
 - One Docker image (amd64/arm64), SQLite in `/data`, automatic updates with health check and rollback
 
+[0.2.1]: https://github.com/wayne-vo/photon/releases/tag/0.2.1
+[0.2.0]: https://github.com/wayne-vo/photon/releases/tag/0.2.0
 [0.1.1]: https://github.com/wayne-vo/photon/releases/tag/0.1.1
 [0.1.0]: https://github.com/wayne-vo/photon/releases/tag/0.1.0
