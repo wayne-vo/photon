@@ -571,3 +571,19 @@ html.pane-page body {
 .compose-editor [data-ai] {
   color: var(--muted);
 }
+
+/* Source code in the file viewer (highlight.js classes), light and dark. */
+.code-view { --hl-kw: #7c3aed; --hl-str: #047857; --hl-num: #b45309; --hl-com: #6b7280; --hl-fn: #1d4ed8; --hl-type: #0e7490; --hl-attr: #9a3412; --hl-meta: #be185d; --hl-del: #b91c1c; --hl-add: #15803d; }
+.dark .code-view { --hl-kw: #c4b5fd; --hl-str: #86efac; --hl-num: #fcd34d; --hl-com: #8b93a7; --hl-fn: #93c5fd; --hl-type: #67e8f9; --hl-attr: #fdba74; --hl-meta: #f9a8d4; --hl-del: #fca5a5; --hl-add: #86efac; }
+.code-view .hljs-keyword, .code-view .hljs-selector-tag, .code-view .hljs-literal, .code-view .hljs-built_in { color: var(--hl-kw); }
+.code-view .hljs-string, .code-view .hljs-regexp, .code-view .hljs-symbol, .code-view .hljs-template-variable { color: var(--hl-str); }
+.code-view .hljs-number, .code-view .hljs-variable, .code-view .hljs-params { color: var(--hl-num); }
+.code-view .hljs-comment, .code-view .hljs-quote, .code-view .hljs-doctag { color: var(--hl-com); font-style: italic; }
+.code-view .hljs-title, .code-view .hljs-section, .code-view .hljs-name, .code-view .hljs-selector-id { color: var(--hl-fn); }
+.code-view .hljs-type, .code-view .hljs-class, .code-view .hljs-selector-class, .code-view .hljs-tag { color: var(--hl-type); }
+.code-view .hljs-attr, .code-view .hljs-attribute, .code-view .hljs-property { color: var(--hl-attr); }
+.code-view .hljs-meta, .code-view .hljs-bullet, .code-view .hljs-link { color: var(--hl-meta); }
+.code-view .hljs-deletion { color: var(--hl-del); }
+.code-view .hljs-addition { color: var(--hl-add); }
+.code-view .hljs-strong { font-weight: 700; }
+.code-view .hljs-emphasis { font-style: italic; }

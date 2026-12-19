@@ -6,7 +6,7 @@
 
 services:
   photon:
-    # :latest follows main – pin a release with e.g. :0.1.1 or :0.1
+    # :latest follows main – pin a release with e.g. :0.2.0 or :0.2
     image: ghcr.io/wayne-vo/photon:latest
     container_name: photon
     restart: unless-stopped

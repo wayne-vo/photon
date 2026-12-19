@@ -3,9 +3,16 @@
 All notable changes to Photon. Versions follow [Semantic Versioning](https://semver.org); images are published as
 `ghcr.io/wayne-vo/photon:<version>`.
 
-## Unreleased
+## [0.2.0] – 2026-12-19
 
 ### Added
+- File viewer for attachments: Word (.docx), Excel (.xlsx), PowerPoint (.pptx) and OpenDocument (.odt/.ods/.odp),
+  HEIC photos from the iPhone (converted in the browser where Safari isn't there to show them), CSV as a table,
+  HTML (sandboxed, outside pictures only on request) and Markdown as a page or as source, source code with colours
+  and line numbers (about 70 languages), text files in any common encoding, JSON indented, video and audio, mails
+  inside mails (.eml, with their attachments) and ZIP archives (folder list, files open from inside). Text size
+  − / +, line wrapping and "Back" for files opened from a ZIP or mail. Old .doc/.xls/.ppt and unknown files say so
+  and can be shared/saved; unknown files that are really text are shown as text
 - Claude automations (Settings → Claude): a free instruction that runs on its own – daily, on chosen weekdays,
   monthly or every few hours. Each run is a chat; optionally Claude carries out its proposals right away (moving,
   archiving, deleting to the trash, Paperless), and a push notification brings its summary. Run now, pause, edit and
@@ -35,6 +42,8 @@ All notable changes to Photon. Versions follow [Semantic Versioning](https://sem
   thinking from earlier turns is no longer sent back (existing chats are cleaned when they go on)
 - Claude assistant could stop silently after "I'll look at your folders first": long answers were cut off and the turn
   ended without a word, and Claude forgot its own tool work between messages
+- "About Photon" showed `main-<commit>` instead of a version on images built from `main` (`:latest`); it now shows
+  the version (plus the short commit for `main` builds), release images show just the version
 - Computer/iPad: picking another mailbox in the sidebar while a folder was open jumped straight back to the old
   mailbox, and that mailbox could stay unreachable from the sidebar
 

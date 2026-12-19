@@ -132,7 +132,7 @@ Settings → Users. Put Photon behind HTTPS – passkeys and push notifications 
 
 All data lives in the volume `/data` (`photon.db`) – back it up.
 
-**Images:** `ghcr.io/wayne-vo/photon:latest` follows `main`; pin a release with `:0.1.1` or `:0.1`. Both `amd64` and `arm64`.
+**Images:** `ghcr.io/wayne-vo/photon:latest` follows `main`; pin a release with `:0.2.0` or `:0.2`. Both `amd64` and `arm64`.
 
 <details>
 <summary><b>Reverse proxy notes</b></summary>

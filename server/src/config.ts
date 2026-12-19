@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import path from "node:path";
 
 /** PHOTON_* environment variables. */
@@ -36,5 +37,21 @@ export const config = {
       : publicUrl.startsWith("https://"),
   sessionDays: Number(process.env.SESSION_DAYS ?? 30),
   webDir: path.resolve(process.env.WEB_DIR ?? path.join(import.meta.dirname, "../../web/dist")),
-  version: env("VERSION") ?? "dev",
+  version: appVersion(),
 };
+
+/**
+ * Version shown in "About Photon" and /api/health. Release images get the tag (e.g. 0.2.0); builds of main
+ * ("main-<sha>") and local runs show the version from package.json, plus the short commit for main builds.
+ */
+function appVersion(): string {
+  const built = env("VERSION");
+  if (built && !built.startsWith("main-") && built !== "dev") return built.replace(/^v/, "");
+  let pkg = "dev";
+  try {
+    pkg = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "../package.json"), "utf8")).version ?? "dev";
+  } catch {
+    // package.json missing – keep "dev"
+  }
+  return built?.startsWith("main-") ? `${pkg} · ${built.slice(5, 12)}` : pkg;
+}
