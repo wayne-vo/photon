@@ -20,6 +20,8 @@ All notable changes to Photon. Versions follow [Semantic Versioning](https://sem
   time, instead of a bare "No mail"
 
 ### Fixed
+- iPhone web app: a long press on a chat in Claude's chat list (or on a mail shown in a chat) opened the menu and
+  also started selecting text
 - Claude assistant: the next message in a chat could fail with "Invalid signature in thinking block" – Claude's
   thinking from earlier turns is no longer sent back (existing chats are cleaned when they go on)
 - Claude assistant could stop silently after "I'll look at your folders first": long answers were cut off and the turn
