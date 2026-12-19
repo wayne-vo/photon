@@ -44,8 +44,10 @@
 
 .dark {
   --bg: #0a0d18;
-  --bg-glow-1: rgba(59, 130, 246, 0.22);
-  --bg-glow-2: rgba(56, 189, 248, 0.14);
+  /* No glow in dark mode: with the solid iOS status strip on top it showed as a black band followed by a
+     blue gradient behind the header. The page stays one flat colour. */
+  --bg-glow-1: transparent;
+  --bg-glow-2: transparent;
   --surface: #131726;
   --surface-2: #181d2e;
   --surface-glass: rgba(22, 26, 42, 0.72);
