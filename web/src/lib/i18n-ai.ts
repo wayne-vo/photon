@@ -230,6 +230,7 @@ export const aiDe = {
   "ai.act.more": "und {n} weitere",
   "error.ai_interrupted": "Photon wurde zwischendurch neu gestartet, die Arbeit wurde unterbrochen.",
   "error.ai_busy": "Claude arbeitet in diesem Chat noch (oder in zu vielen Chats gleichzeitig).",
+  "ai.act.doneSkipped": "{n} erledigt, {skipped} waren nicht mehr da (schon verschoben oder gelöscht).",
 } as const;
 
 export const aiEn: Record<keyof typeof aiDe, string> = {
@@ -463,4 +464,5 @@ export const aiEn: Record<keyof typeof aiDe, string> = {
   "ai.act.more": "and {n} more",
   "error.ai_interrupted": "Photon was restarted in between, the work was interrupted.",
   "error.ai_busy": "Claude is still working in this chat (or in too many chats at once).",
+  "ai.act.doneSkipped": "{n} done, {skipped} were gone already (moved or deleted before).",
 };

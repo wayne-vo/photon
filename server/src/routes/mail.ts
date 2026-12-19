@@ -1,3 +1,4 @@
+import { currentIds } from "../mail/resolve.js";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { streamSSE } from "hono/streaming";
@@ -962,6 +963,11 @@ export const mailRoutes = new Hono<AppEnv>()
   })
 
   // ---- Actions ---------------------------------------------------------------------
+  // Proposals made earlier: trace their mail ids to where the mails are now (see mail/resolve.ts).
+  .post("/resolve", async (c) => {
+    const b = z.object({ ids: z.array(z.number().int()).max(2000), mids: z.array(z.string().max(1000)).max(2000).optional() }).parse(await c.req.json());
+    return c.json(currentIds(c.get("user").id, b.ids, b.mids));
+  })
   .post("/actions", async (c) => {
     const user = c.get("user");
     const b = actionSchema.parse(await c.req.json());

@@ -30,7 +30,7 @@ interface MailRef {
   folder: string;
   preview: string;
 }
-type ProposalAction = { action: string; ids: number[]; folderId?: number; folder?: string; newFolder?: string; accountId?: number; name?: string; count?: number };
+type ProposalAction = { action: string; ids: number[]; mids?: string[]; folderId?: number; folder?: string; newFolder?: string; accountId?: number; name?: string; count?: number };
 type ProposalPart = { kind: "proposal"; id: string; title: string; actions: ProposalAction[]; total?: number; mails: MailRef[]; state: "open" | "applied" | "dismissed"; undo?: string[] };
 type DraftPart = { kind: "draft"; to: string[]; cc: string[]; subject: string; body: string; replyToId: number | null };
 type StepPart = { kind: "step"; id: string; step: string; state: "run" | "ok" | "fail"; detail?: string; result?: string | number; ms?: number };
@@ -175,6 +175,7 @@ function ProposalCard({ p, onChange }: { p: ProposalPart; onChange: (patch: Part
     let done = 0;
     setProgress({ done, n: steps });
     const tokens: string[] = [];
+    let skipped = 0;
     const created = new Map<string, number>();
     const tick = () => setProgress({ done: ++done, n: steps });
     try {
@@ -190,20 +191,27 @@ function ProposalCard({ p, onChange }: { p: ProposalPart; onChange: (patch: Part
           if (fid) created.set(`${a.accountId}:${a.name}`, fid);
           tick();
         } else if (a.action === "delete_folder") {
-          await api(`/mail/folders/${a.folderId}`, { method: "DELETE" });
+          // Already gone (deleted in the app or by an earlier proposal): nothing to do.
+          await api(`/mail/folders/${a.folderId}`, { method: "DELETE" }).catch((e) => {
+            if ((e as { status?: number }).status !== 404) throw e;
+          });
           tick();
         } else {
           const target = a.folderId ?? (a.newFolder ? created.get(`${a.accountId}:${a.newFolder}`) : undefined);
           if (a.action === "move" && !target) throw Object.assign(new Error("folder"), { code: "folder_missing" });
-          for (let i = 0; i < a.ids.length; i += 500) {
-            const r = await api<{ undo: string | null }>("/mail/actions", { body: { ids: a.ids.slice(i, i + 500), action: a.action, target } });
+          // Mails that moved since the proposal (e.g. by an earlier one) have new ids: find them again first.
+          const cur = await api<{ ids: number[]; missing: number }>("/mail/resolve", { body: { ids: a.ids, mids: a.mids } });
+          skipped += cur.missing;
+          if (!cur.ids.length) tick();
+          for (let i = 0; i < cur.ids.length; i += 500) {
+            const r = await api<{ undo: string | null }>("/mail/actions", { body: { ids: cur.ids.slice(i, i + 500), action: a.action, target } });
             if (r.undo) tokens.push(r.undo);
             tick();
           }
         }
       }
       onChange({ state: "applied", undo: tokens });
-      toast({ text: t("ai.triage.done", { n: count }) });
+      toast({ text: skipped ? t("ai.act.doneSkipped", { n: count - skipped, skipped }) : t("ai.triage.done", { n: count }) });
     } catch (e) {
       // What went through stays done (and can be undone).
       if (tokens.length) onChange({ undo: tokens }, false);
