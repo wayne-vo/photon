@@ -14,6 +14,7 @@ export interface ChatSummary {
   id: string;
   title: string;
   messageId: number | null;
+  automationId?: number | null;
   state: "idle" | "running" | "error" | "stopped" | "interrupted";
   created: number;
   updated: number;
@@ -72,10 +73,10 @@ function applyEvent(items: Item[], e: StreamEvent): Item[] {
       parts.push({ kind: "mails", title: e.title ?? "", mails: e.mails });
       break;
     case "proposal":
-      parts.push({ kind: "proposal", id: String(e.id), title: e.title ?? "", actions: e.actions, total: e.total, mails: e.mails, state: "open" });
+      parts.push({ kind: "proposal", id: String(e.id), title: e.title ?? "", actions: e.actions, total: e.total, mails: e.mails, state: e.state ?? "open", auto: e.auto, failed: e.failed });
       break;
     case "paperless":
-      parts.push({ kind: "paperless", id: String(e.id), title: e.title ?? "", items: e.items, state: "open" });
+      parts.push({ kind: "paperless", id: String(e.id), title: e.title ?? "", items: e.items, state: e.state ?? "open", results: e.results, auto: e.auto });
       break;
     case "draft":
       parts.push({ kind: "draft", id: String(e.id ?? ""), to: e.to, cc: e.cc, subject: e.subject, body: e.body, replyToId: e.replyToId });

@@ -1,3 +1,4 @@
+import * as automations from "./ai/automations.js";
 import fs from "node:fs";
 import path from "node:path";
 import { serve } from "@hono/node-server";
@@ -101,6 +102,7 @@ serve({ fetch: app.fetch, port: config.port, hostname: config.host, serverOption
   send.setup();
   push.setup();
   rules.setup();
+  automations.setup();
   sync.startAll();
   dav.onChange((userId) => sync.emit({ type: "dav", userId }));
   dav.backfillContactNames();

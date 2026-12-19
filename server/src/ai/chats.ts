@@ -15,6 +15,7 @@ interface ChatRow {
   user_id: string;
   title: string;
   message_id: number | null;
+  automation_id?: number | null;
   items: string;
   api: string;
   state: string;
@@ -67,10 +68,10 @@ export function apply(item: Extract<Item, { role: "assistant" }>, e: AssistantEv
       parts.push({ kind: "mails", title: e.title ?? "", mails: e.mails });
       break;
     case "proposal":
-      parts.push({ kind: "proposal", id: String(e.id), title: e.title ?? "", actions: e.actions, total: e.total, mails: e.mails, state: "open" });
+      parts.push({ kind: "proposal", id: String(e.id), title: e.title ?? "", actions: e.actions, total: e.total, mails: e.mails, state: e.state ?? "open", auto: e.auto, failed: e.failed });
       break;
     case "paperless":
-      parts.push({ kind: "paperless", id: String(e.id), title: e.title ?? "", items: e.items, state: "open" });
+      parts.push({ kind: "paperless", id: String(e.id), title: e.title ?? "", items: e.items, state: e.state ?? "open", results: e.results, auto: e.auto });
       break;
     case "draft":
       parts.push({ kind: "draft", id: String(e.id ?? ""), to: e.to, cc: e.cc, subject: e.subject, body: e.body, replyToId: e.replyToId });
@@ -120,11 +121,11 @@ function compact(msgs: Msg[]) {
 
 const view = (c: ChatRow) => {
   const r = runs.get(c.id);
-  return { id: c.id, title: c.title, messageId: c.message_id, state: r ? "running" : c.state, created: c.created_at, updated: c.updated_at };
+  return { id: c.id, title: c.title, messageId: c.message_id, automationId: c.automation_id ?? null, state: r ? "running" : c.state, created: c.created_at, updated: c.updated_at };
 };
 
 export function list(userId: string) {
-  return all<ChatRow>("SELECT id, user_id, title, message_id, '' AS items, '' AS api, state, created_at, updated_at FROM ai_chats WHERE user_id = ? ORDER BY updated_at DESC LIMIT 200", userId).map(view);
+  return all<ChatRow>("SELECT id, user_id, title, message_id, automation_id, '' AS items, '' AS api, state, created_at, updated_at FROM ai_chats WHERE user_id = ? ORDER BY updated_at DESC LIMIT 200", userId).map(view);
 }
 
 function own(userId: string, id: string) {
@@ -146,10 +147,13 @@ export function get(userId: string, id: string) {
   };
 }
 
-export function create(userId: string, messageId: number | null) {
+export function create(userId: string, messageId: number | null, o: { title?: string; automationId?: number } = {}) {
   const id = crypto.randomUUID();
   const t = now();
-  run("INSERT INTO ai_chats (id, user_id, message_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?)", id, userId, messageId, t, t);
+  run(
+    "INSERT INTO ai_chats (id, user_id, message_id, title, automation_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    id, userId, messageId, o.title ?? "", o.automationId ?? null, t, t,
+  );
   return id;
 }
 
@@ -161,7 +165,15 @@ function save(r: Run, state?: string) {
 }
 
 /** Starts Claude on a new message. Returns at once; the work goes on in the background. */
-export function send(userId: string, id: string, text: string, box?: string) {
+export interface SendOptions {
+  box?: string;
+  /** Started by an automation: Claude works unattended (and may apply its proposals). */
+  automation?: { id: number; name: string; apply: boolean };
+  /** Called once the turn has ended, with its final state and the text Claude wrote last. */
+  onDone?: (state: string, text: string) => void;
+}
+
+export function send(userId: string, id: string, text: string, o: SendOptions = {}) {
   const c = own(userId, id);
   if (runs.has(id)) throw new AiError("ai_busy", 409);
   if ([...runs.values()].filter((r) => r.userId === userId).length >= 3) throw new AiError("ai_busy", 429);
@@ -193,7 +205,7 @@ export function send(userId: string, id: string, text: string, box?: string) {
   void (async () => {
     let state = "idle";
     try {
-      await assistant(userId, api, { messageId: c.message_id, box }, push, r.ac.signal);
+      await assistant(userId, api, { messageId: c.message_id, box: o.box, automation: o.automation }, push, r.ac.signal);
     } catch (e) {
       if (r.ac.signal.aborted) {
         state = "stopped";
@@ -214,9 +226,18 @@ export function send(userId: string, id: string, text: string, box?: string) {
       r.events.push(done);
       for (const l of r.listeners) l(done);
       r.listeners.clear();
+      const lastText = [...turn.parts].reverse().find((p) => p.kind === "text");
+      try {
+        o.onDone?.(state, String(lastText?.text ?? ""));
+      } catch (e) {
+        console.warn("[photon] ai chat done:", (e as Error).message);
+      }
     }
   })();
 }
+
+/** Whether a chat is working right now. */
+export const isRunning = (id: string | null) => !!id && runs.has(id);
 
 /** Events of the running turn from `from` on, then live ones until it ends. Returns false when nothing runs. */
 export function subscribe(userId: string, id: string, from: number, fn: (e: AssistantEvent) => void) {

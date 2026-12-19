@@ -432,6 +432,25 @@ const migrations: string[] = [
   );
   CREATE INDEX ai_chats_user ON ai_chats(user_id, updated_at DESC);
   `,
+  // 14: Claude automations – a free instruction that runs on a schedule (as a chat), optionally applying its proposals
+  `
+  CREATE TABLE ai_automations (
+    id INTEGER PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    prompt TEXT NOT NULL,
+    schedule TEXT NOT NULL,
+    auto_apply INTEGER NOT NULL DEFAULT 0,
+    notify INTEGER NOT NULL DEFAULT 1,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    next_run INTEGER,
+    last_run INTEGER,
+    last_state TEXT NOT NULL DEFAULT '',
+    last_chat TEXT,
+    created_at INTEGER NOT NULL
+  );
+  ALTER TABLE ai_chats ADD COLUMN automation_id INTEGER;
+  `,
 ];
 
 function migrate() {

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import {
-  Archive, ArrowUp, CalendarDays, Check, ChevronDown, CircleX, Eye, FileStack, FileText, FolderInput, FolderPlus, FolderTree, FolderX, History, Inbox, Mail, MailOpen,
+  Archive, ArrowUp, CalendarClock, CalendarDays, Check, ChevronDown, CircleX, Eye, FileStack, FileText, FolderInput, FolderPlus, FolderTree, FolderX, History, Inbox, Mail, MailOpen,
   MessagesSquare, PenSquare, Pencil, Plus, RotateCw, Scissors, Search, Settings, ShieldAlert, Sparkles, Square, Star, Trash2, TriangleAlert, Undo2, WifiOff, X,
 } from "lucide-react";
 import { api } from "@/lib/api";
@@ -31,7 +31,7 @@ interface MailRef {
   preview: string;
 }
 type ProposalAction = { action: string; ids: number[]; mids?: string[]; folderId?: number; folder?: string; newFolder?: string; accountId?: number; name?: string; count?: number };
-type ProposalPart = { kind: "proposal"; id: string; title: string; actions: ProposalAction[]; total?: number; mails: MailRef[]; state: "open" | "applied" | "dismissed"; undo?: string[] };
+type ProposalPart = { kind: "proposal"; id: string; title: string; actions: ProposalAction[]; total?: number; mails: MailRef[]; state: "open" | "applied" | "dismissed"; undo?: string[]; auto?: boolean; failed?: string[] };
 type DraftPart = { kind: "draft"; to: string[]; cc: string[]; subject: string; body: string; replyToId: number | null };
 type StepPart = { kind: "step"; id: string; step: string; state: "run" | "ok" | "fail"; detail?: string; result?: string | number; ms?: number };
 
@@ -250,6 +250,13 @@ function ProposalCard({ p, onChange }: { p: ProposalPart; onChange: (patch: Part
       </div>
       {p.mails.length > 0 && <MailList mails={p.mails} max={5} />}
       {count > p.mails.length && <p className="mt-1.5 text-[12.5px] text-subtle">{t("ai.act.more", { n: count - p.mails.length })}</p>}
+      {!!p.failed?.length && (
+        <ul className="mt-2 space-y-0.5 text-[12.5px] text-warning">
+          {p.failed.map((f, i) => (
+            <li key={i}>{f}</li>
+          ))}
+        </ul>
+      )}
       <div className="mt-3 flex items-center justify-end gap-2">
         {p.state === "open" && (
           <>
@@ -264,7 +271,7 @@ function ProposalCard({ p, onChange }: { p: ProposalPart; onChange: (patch: Part
         {p.state === "applied" && (
           <>
             <span className="mr-auto inline-flex items-center gap-1 text-[13px] font-semibold text-success">
-              <Check className="size-4" /> {t("ai.applied")}
+              <Check className="size-4" /> {p.auto ? t("ai.autoApplied") : t("ai.applied")}
             </span>
             {!!p.undo?.length && (
               <Button size="sm" icon={<Undo2 className="size-3.5" />} onClick={() => void revert()}>
@@ -501,6 +508,8 @@ function ChatList({ current, onPick, onNew }: { current: string | null; onPick: 
                 <Spinner className="size-3.5 text-accent" />
               ) : c.state === "error" || c.state === "interrupted" ? (
                 <TriangleAlert className="size-3.5 text-warning" />
+              ) : c.automationId ? (
+                <CalendarClock className="size-3.5" />
               ) : (
                 <MessagesSquare className="size-3.5" />
               )}

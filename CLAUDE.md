@@ -34,7 +34,8 @@ Intersphere (wayne-vo/intersphere); the mail ideas come from Stephan Baartz's "P
     (persona/system prompt, mails as `<mail>` text – always data, never instructions), `features.ts` (analyze, triage,
     write, assistant with tools, rule matching). Routes under `/api/ai` (`/write` and `/chat` answer as SSE).
     Rules: condition field `ai` = plain-language condition, decided by the fast model before the rules run.
-    Claude never changes mail by itself: triage and the assistant only *propose*; the app applies after confirmation.
+    Claude never changes mail by itself: triage and the assistant only *propose*; the app applies after confirmation
+    (exception: automations the user set to act on their own, see below).
     `PHOTON_ANTHROPIC_URL` points the client elsewhere (tests with a mock).
     Assistant chats (`ai/chats.ts`, table `ai_chats`): a turn runs on the server, independent of the browser. `items` = what
     the app shows, `api` = the conversation in API form incl. tool calls (compacted). Running turns live in memory: events
@@ -43,6 +44,13 @@ Intersphere (wayne-vo/intersphere); the mail ideas come from Stephan Baartz's "P
     `interrupted`. Tool calls emit `step` events (run/ok/fail) for the progress list. Streams count as broken after 90 s
     without data; busy/unreachable API is retried twice; `max_tokens` drops the unfinished call and asks Claude to go on
     smaller. Proposals can create/delete folders and select mails with `match` (resolved server-side, ≤ 2000).
+    Moved mails get new rows/ids, so proposals carry each mail's Message-ID (`mids`); `mail/resolve.ts` (`POST /mail/resolve`)
+    traces old ids to the current ones (never into trash/junk) before anything is applied.
+    Automations (`ai/automations.ts`, table `ai_automations`, Settings → Claude): a prompt on a schedule (daily / weekdays /
+    monthly day / every N hours, in the user's `tz` pref), checked every minute; each run is a chat (`ai_chats.automation_id`).
+    Unattended runs tell Claude not to ask back; with `auto_apply` the assistant's proposals are executed on the server
+    (`executeProposal`, Paperless via `archive.send`; folders only deleted when empty) – the one place where Claude acts
+    without a confirmation, and only because the user switched it on for that automation. Push with the summary when done.
   - Every query is scoped to the signed-in user (accounts.user_id). Senders: `identities` per mailbox (the mailbox address itself + aliases, one default). Areas (`private`/`work`) still exist in the database and API, but the switch was removed from the app on the owner's wish – the client always asks for `all`.
   - Avatars live in their own table (`avatars`), `users.avatar_version` busts caches; `/api/avatars/:id?v=`.
 - `web/` – React 19 + Vite + Tailwind 4 + TanStack Query + react-router 7.
