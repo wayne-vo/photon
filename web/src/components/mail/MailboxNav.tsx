@@ -70,6 +70,7 @@ function Row({ to, icon: Icon, label, count, color, depth = 0, onNavigate, end =
       end={end}
       onClick={onNavigate}
       {...ctx}
+      data-drop={onDropMails ? "" : undefined}
       onDragOver={(e) => {
         if (!accepts(e)) return;
         e.preventDefault();

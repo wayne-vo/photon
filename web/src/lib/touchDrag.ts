@@ -45,6 +45,23 @@ if (typeof document !== "undefined") {
   );
 }
 
+/** True from the long press on (item lifted), also before the finger moves – gestures like swipe stand back. */
+export function touchLifted() {
+  return !!active;
+}
+
+/** Is any element marked `data-drop` (a place to drop onto) on screen right now? */
+export function dropTargetVisible() {
+  for (const el of document.querySelectorAll<HTMLElement>("[data-drop]")) {
+    const r = el.getBoundingClientRect();
+    if (!(r.width > 0 && r.height > 0 && r.right > 0 && r.bottom > 0 && r.left < window.innerWidth && r.top < window.innerHeight)) continue;
+    // Really on top, not hidden behind another layer (e.g. the folders under the phone's list).
+    const hit = document.elementFromPoint(Math.min(window.innerWidth - 1, Math.max(0, r.left + r.width / 2)), Math.min(window.innerHeight - 1, Math.max(0, r.top + r.height / 2)));
+    if (hit && el.contains(hit)) return true;
+  }
+  return false;
+}
+
 /** True while a finger drag is running (lets click handlers ignore the release). */
 export function touchDragging() {
   return !!active?.dragging;
@@ -201,7 +218,12 @@ function finish(s: Session, dropped: boolean) {
  * Touch handlers for an element that has onDragStart: long press lifts it for a finger drag,
  * holding without moving calls `onHold` (e.g. the context menu). Spread onto the draggable element.
  */
-export function longPressDragHandlers(opts: { label: () => string; onHold: (x: number, y: number) => void }) {
+export function longPressDragHandlers(opts: {
+  label: () => string;
+  onHold: (x: number, y: number) => void;
+  /** When false at the long press, nothing lifts and `onHold` runs at once (e.g. no drop target on screen). */
+  canLift?: () => boolean;
+}) {
   let timer = 0;
   let fired = false;
   let pt = { x: 0, y: 0 };
@@ -214,6 +236,7 @@ export function longPressDragHandlers(opts: { label: () => string; onHold: (x: n
       timer = window.setTimeout(() => {
         fired = true;
         navigator.vibrate?.(10);
+        if (opts.canLift && !opts.canLift()) return opts.onHold(pt.x, pt.y);
         if (!liftForTouchDrag(el, pt.x, pt.y, { label: opts.label, onHoldEnd: opts.onHold })) opts.onHold(pt.x, pt.y);
       }, 480);
     },
@@ -221,6 +244,7 @@ export function longPressDragHandlers(opts: { label: () => string; onHold: (x: n
       const t = e.touches[0];
       if (!t || Math.hypot(t.clientX - pt.x, t.clientY - pt.y) > HOLD_SLOP) window.clearTimeout(timer);
     },
+    onTouchCancel: () => window.clearTimeout(timer),
     onTouchEnd: (e: { preventDefault: () => void }) => {
       window.clearTimeout(timer);
       if (fired) e.preventDefault();

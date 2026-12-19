@@ -3,6 +3,15 @@
 All notable changes to Photon. Versions follow [Semantic Versioning](https://semver.org); images are published as
 `ghcr.io/wayne-vo/photon:<version>`.
 
+## [Unreleased]
+
+### Fixed
+- iPad and other touch screens: mails can be dragged onto folders with a finger – long press until the mail lifts,
+  then drag it onto a folder (selected mails move together). Letting go without moving still opens the menu; on the
+  iPhone, where no folder is in sight, the long press opens the menu as before.
+- When the folder column is out of sight (narrower window, column hidden), it slides in while mails are dragged and
+  goes away again after the drop – with the finger and with mouse or trackpad.
+
 ## [0.2.1] – 2026-12-19
 
 ### Fixed
