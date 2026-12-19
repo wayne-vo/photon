@@ -238,13 +238,6 @@ function Sidebar() {
       <div className={cn("mt-2 flex h-16 shrink-0 items-center gap-2.5 px-5", wide ? "lg:px-5" : "justify-center px-0")}>
         <img src="/icons/logo-white.svg" alt="" className="size-8 shrink-0" />
         <span className={cn("flex-1 font-display text-[18px] font-extrabold tracking-tight text-white", label)}>Photon</span>
-        <button
-          onClick={() => setCollapsed(true)}
-          title={t("nav.collapse")}
-          className={cn("rounded-lg p-1.5 text-side-fg hover:bg-side-hover hover:text-white", wide ? "hidden lg:inline-flex" : "hidden")}
-        >
-          <PanelLeftClose className="size-[18px]" />
-        </button>
       </div>
       <nav className="no-scrollbar mt-2 flex-1 overflow-y-auto px-3 pb-3">
         <div className="space-y-1">
@@ -339,13 +332,17 @@ function Sidebar() {
             );
           })}
         </div>
-        {collapsed && (
-          <button onClick={() => setCollapsed(false)} title={t("nav.expand")} className={cn(item(false), "mt-3 hidden w-full lg:flex")}>
-            <PanelLeftOpen className="size-[20px] shrink-0" strokeWidth={2.1} />
-          </button>
-        )}
       </nav>
       <div className="space-y-1 border-t border-side-line px-3 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+        {/* Fold / unfold the bar – a fixed place right above the settings (only from lg on; below it is always narrow). */}
+        <button
+          onClick={() => setCollapsed(!collapsed)}
+          title={collapsed ? t("nav.expand") : t("nav.collapse")}
+          className={cn(item(false), "hidden w-full lg:flex")}
+        >
+          {collapsed ? <PanelLeftOpen className="size-[20px] shrink-0" strokeWidth={2.1} /> : <PanelLeftClose className="size-[20px] shrink-0" strokeWidth={2.1} />}
+          <span className={cn("text-left", label)}>{collapsed ? t("nav.expand") : t("nav.collapse")}</span>
+        </button>
         <NavLink to="/settings" title={t("nav.settings")} className={({ isActive }) => item(isActive)}>
           <Settings className="size-[20px] shrink-0" strokeWidth={2.1} />
           <span className={label}>{t("nav.settings")}</span>
