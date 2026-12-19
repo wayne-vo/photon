@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useState, useSyncExternalStore } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, ArrowDown, ArrowDownToLine, ArrowUp, ArrowUpToLine, EyeOff, Layers, LogOut, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Settings, SlidersHorizontal, WifiOff } from "lucide-react";
+import { AlertTriangle, ChevronDown, ChevronRight, ArrowDown, ArrowDownToLine, ArrowUp, ArrowUpToLine, EyeOff, Layers, LogOut, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Settings, SlidersHorizontal, WifiOff } from "lucide-react";
 import { closeDialog, useDialog } from "@/lib/dialogs";
 import { usePref } from "@/lib/prefs";
 import { api, useMe } from "@/lib/api";
@@ -154,7 +154,7 @@ function useEntryMenu() {
   const navigate = useNavigate();
   const layout = useNavLayout();
   return (key: string): MenuItem[] => {
-    const vis = layout.visible.map((e) => e.key);
+    const vis = layout.siblings(key);
     const i = vis.indexOf(key);
     return [
       { label: t("navLayout.up"), icon: <ArrowUp />, separator: true, disabled: i <= 0, onClick: () => layout.move(key, -1) },
@@ -165,6 +165,29 @@ function useEntryMenu() {
       { label: t("navLayout.customise"), icon: <SlidersHorizontal />, separator: true, onClick: () => navigate("/settings/navigation") },
     ];
   };
+}
+
+/** Whether the mailboxes under "Mail" are unfolded (per device). */
+function useMailGroupOpen(): [boolean, () => void] {
+  const [open, setOpen] = useState(() => {
+    try {
+      return localStorage.getItem("photon.nav.mailOpen") !== "0";
+    } catch {
+      return true;
+    }
+  });
+  return [
+    open,
+    () =>
+      setOpen((o) => {
+        try {
+          localStorage.setItem("photon.nav.mailOpen", o ? "0" : "1");
+        } catch {
+          /* ignore */
+        }
+        return !o;
+      }),
+  ];
 }
 
 /** Opens a mailbox in the mail area, at the list it showed last. */
@@ -190,8 +213,9 @@ function Sidebar() {
   const overview = useOverview();
   const accounts = (overview.data?.accounts ?? []).filter((a) => a.enabled);
   const unread = overview.data?.unreadByAccount ?? {};
-  // "Mail" stays unlit while the picked mailbox has its own entry (that one lights up instead).
-  const accountShown = layout.visible.some((e) => (e.kind === "account" && e.account.id === scope) || (e.kind === "all" && scope === null));
+  const boxes = layout.boxes;
+  const unreadTotal = Object.values(unread).reduce((x, y) => x + y, 0);
+  const [mailOpen, toggleMail] = useMailGroupOpen();
   const { user } = useMe();
   const logout = useLogout();
   const [collapsed, setCollapsed] = useSidebarCollapsed();
@@ -224,55 +248,94 @@ function Sidebar() {
       </div>
       <nav className="no-scrollbar mt-2 flex-1 overflow-y-auto px-3 pb-3">
         <div className="space-y-1">
-          {layout.visible.map((e) => {
-            if (e.kind === "page") {
-              const { to, label: key, icon: Icon, end } = e.page;
+          {layout.pages.map((e) => {
+            if (e.kind !== "page") return null;
+            const { to, label: key, icon: Icon, end } = e.page;
+            if (to === "/" && boxes.length) {
+              // "Mail" is the folder of the mailboxes: it opens the mail area, and folds its mailboxes away.
+              const lit = inMail && !mailOpen;
               return (
-                <NavLink
-                  key={e.key}
-                  to={to}
-                  end={end}
-                  replace
-                  title={t(key)}
-                  // "Mail" opens the picked mailbox where it was left.
-                  onClick={to === "/" ? (ev) => { ev.preventDefault(); navigate(scopePath(scopeRaw), { replace: true }); } : undefined}
-                  className={({ isActive }) => item(to === "/" ? inMail && !accountShown : isActive)}
-                  {...contextMenu(() => entryMenu(e.key))}
-                >
-                  <Icon className="size-[20px] shrink-0" strokeWidth={2.1} />
-                  <span className={label}>{t(key)}</span>
-                </NavLink>
+                <div key={e.key}>
+                  <button
+                    onClick={() => {
+                      if (!inMail) {
+                        navigate(scopePath(scopeRaw), { replace: true });
+                        if (!mailOpen) toggleMail();
+                      } else toggleMail();
+                    }}
+                    title={t(key)}
+                    aria-expanded={mailOpen}
+                    className={cn(item(lit), "w-full", inMail && !lit && "text-white")}
+                    {...contextMenu(() => [
+                      { label: mailOpen ? t("menu.collapse") : t("menu.expand"), icon: mailOpen ? <ChevronRight /> : <ChevronDown />, onClick: toggleMail },
+                      ...entryMenu(e.key),
+                    ])}
+                  >
+                    <span className="relative inline-flex">
+                      <Icon className="size-[20px] shrink-0" strokeWidth={2.1} />
+                      {!mailOpen && !!unreadTotal && <span className={cn("absolute -top-1 -right-1.5 size-2 rounded-full bg-accent ring-2 ring-side", wide && "lg:hidden")} />}
+                    </span>
+                    <span className={cn("flex-1 text-left", label)}>{t(key)}</span>
+                    {!mailOpen && !!unreadTotal && <span className={cn("text-[12.5px] tabular-nums opacity-80", wide ? "hidden lg:inline" : "hidden")}>{unreadTotal}</span>}
+                    <ChevronDown className={cn("size-4 shrink-0 opacity-60 transition-transform duration-300", !mailOpen && "-rotate-90", wide ? "hidden lg:inline" : "hidden")} />
+                  </button>
+                  {/* Folds with a glide: the grid row animates from 0fr to 1fr. */}
+                  <div className={cn("grid transition-[grid-template-rows,opacity] duration-300 ease-[var(--ease-glide)]", mailOpen ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0")} inert={!mailOpen}>
+                    <div className="min-h-0 overflow-hidden">
+                      <div className={cn("mt-1 space-y-0.5 rounded-xl bg-white/[0.04] py-1", wide && "lg:ml-[21px] lg:rounded-none lg:border-l lg:border-side-line lg:bg-transparent lg:py-0 lg:pl-2")}>
+                        {boxes.map((b) => {
+                          if (b.kind === "account") {
+                            const a = b.account;
+                            const active = inMail && scope === a.id;
+                            const name = accountName(a, accounts);
+                            return (
+                              <button
+                                key={b.key}
+                                onClick={() => pickScope(a.id)}
+                                title={`${name} · ${a.email}`}
+                                aria-current={active ? "true" : undefined}
+                                className={cn(item(active), "h-10 w-full", wide && "lg:px-2.5")}
+                                {...contextMenu(() => [...accountMenuItems({ qc, t, navigate, account: a, all: accounts }), ...entryMenu(b.key)])}
+                              >
+                                <span className="relative inline-flex size-[20px] shrink-0 items-center justify-center">
+                                  <AccountIcon account={a} className="size-[18px]" />
+                                  {!!unread[a.id] && <span className={cn("absolute -top-1 -right-1.5 size-2 rounded-full bg-accent ring-2 ring-side", wide && "lg:hidden")} />}
+                                </span>
+                                <span className={cn("min-w-0 flex-1 truncate text-left text-[14px]", label)}>{name}</span>
+                                {a.state === "error" && <AlertTriangle className={cn("size-3.5 shrink-0 text-warning", wide ? "hidden lg:inline" : "hidden")} />}
+                                {!!unread[a.id] && <span className={cn("text-[12.5px] tabular-nums opacity-80", wide ? "hidden lg:inline" : "hidden")}>{unread[a.id]}</span>}
+                              </button>
+                            );
+                          }
+                          const active = inMail && scope === null;
+                          return (
+                            <button key="all" onClick={() => pickScope("all")} title={t("mail.allMailboxes")} aria-current={active ? "true" : undefined} className={cn(item(active), "h-10 w-full", wide && "lg:px-2.5")} {...contextMenu(() => entryMenu("all"))}>
+                              <Layers className="size-[18px] shrink-0" strokeWidth={2.1} />
+                              <span className={cn("min-w-0 flex-1 truncate text-left text-[14px]", label)}>{t("mail.allMailboxes")}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                </div>
               );
             }
-            if (e.kind === "account") {
-              const a = e.account;
-              const active = inMail && scope === a.id;
-              const name = accountName(a, accounts);
-              return (
-                <button
-                  key={e.key}
-                  onClick={() => pickScope(a.id)}
-                  title={`${name} · ${a.email}`}
-                  aria-current={active ? "true" : undefined}
-                  className={cn(item(active), "w-full")}
-                  {...contextMenu(() => [...accountMenuItems({ qc, t, navigate, account: a, all: accounts }), ...entryMenu(e.key)])}
-                >
-                  <span className="relative inline-flex size-[20px] shrink-0 items-center justify-center">
-                    <AccountIcon account={a} className="size-[20px]" />
-                    {!!unread[a.id] && <span className={cn("absolute -top-1 -right-1.5 size-2 rounded-full bg-accent ring-2 ring-side", wide && "lg:hidden")} />}
-                  </span>
-                  <span className={cn("min-w-0 flex-1 truncate text-left", label)}>{name}</span>
-                  {a.state === "error" && <AlertTriangle className={cn("size-3.5 shrink-0 text-warning", wide ? "hidden lg:inline" : "hidden")} />}
-                  {!!unread[a.id] && <span className={cn("text-[12.5px] tabular-nums opacity-80", wide ? "hidden lg:inline" : "hidden")}>{unread[a.id]}</span>}
-                </button>
-              );
-            }
-            const active = inMail && scope === null;
             return (
-              <button key="all" onClick={() => pickScope("all")} title={t("mail.allMailboxes")} aria-current={active ? "true" : undefined} className={cn(item(active), "w-full")} {...contextMenu(() => entryMenu("all"))}>
-                <Layers className="size-[20px] shrink-0" strokeWidth={2.1} />
-                <span className={cn("text-left", label)}>{t("mail.allMailboxes")}</span>
-              </button>
+              <NavLink
+                key={e.key}
+                to={to}
+                end={end}
+                replace
+                title={t(key)}
+                // "Mail" (without mailboxes listed) opens the picked mailbox where it was left.
+                onClick={to === "/" ? (ev) => { ev.preventDefault(); navigate(scopePath(scopeRaw), { replace: true }); } : undefined}
+                className={({ isActive }) => item(to === "/" ? inMail : isActive)}
+                {...contextMenu(() => entryMenu(e.key))}
+              >
+                <Icon className="size-[20px] shrink-0" strokeWidth={2.1} />
+                <span className={label}>{t(key)}</span>
+              </NavLink>
             );
           })}
         </div>
@@ -314,49 +377,46 @@ function TabBar() {
   const layout = useNavLayout();
   const pickScope = usePickScope();
   const accounts = (useOverview().data?.accounts ?? []).filter((a) => a.enabled);
-  const accountTab = layout.tabs.some((e) => e.kind === "account" && e.account.id === scope);
+  const picked = scope ? accounts.find((a) => a.id === scope) : undefined;
   const cls = (active: boolean) =>
     cn("flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 py-1 text-[10.5px] font-semibold transition", active ? "text-accent" : "text-subtle active:text-fg");
+  // Long press on the mail tab: switch mailbox.
+  const mailMenu = (): MenuItem[] => [
+    ...layout.boxes.map((b) =>
+      b.kind === "account"
+        ? { label: accountName(b.account, accounts), icon: <AccountIcon account={b.account} />, onClick: () => pickScope(b.account.id) }
+        : { label: t("mail.allMailboxes"), icon: <Layers />, onClick: () => pickScope("all") },
+    ),
+  ];
   const tabs = layout.tabs.map((e) => {
-    if (e.kind === "page") {
-      const { to, label: key, icon: Icon, end } = e.page;
-      return (
-        <NavLink
-          key={e.key}
-          to={to}
-          end={end}
-          // Sections are tabs, not steps: switching doesn't add a history entry, so "back" (and the
-          // iOS edge swipe) never jumps between them – on the mail list the edge swipe opens the mailboxes.
-          replace
-          onClick={to === "/" ? (ev) => { ev.preventDefault(); navigate(scopePath(scopeRaw), { replace: true }); } : undefined}
-          className={({ isActive }) => cls(to === "/" ? inMail && !accountTab : isActive)}
-        >
-          {({ isActive }) => {
-            const on = to === "/" ? inMail && !accountTab : isActive;
-            return (
-              <>
-                <span className="press inline-flex">
-                  <Icon key={String(on)} className={cn("size-[24px]", on && "animate-pop")} strokeWidth={2} />
-                </span>
-                <span className="max-w-full truncate px-0.5">{t(key)}</span>
-              </>
-            );
-          }}
-        </NavLink>
-      );
-    }
-    if (e.kind !== "account") return null;
-    const a = e.account;
-    const on = inMail && scope === a.id;
+    if (e.kind !== "page") return null;
+    const { to, label: key, icon: Icon, end } = e.page;
+    const isMail = to === "/";
     return (
-      <button key={e.key} onClick={() => pickScope(a.id)} className={cls(on)} aria-current={on ? "true" : undefined}>
-        <span className="press inline-flex size-[24px] items-center justify-center">
-          <span key={String(on)} className={cn("inline-flex", on && "animate-pop")}>
-            <AccountIcon account={a} className="size-[24px]" strokeWidth={2} />
-          </span>
-        </span>
-        <span className="max-w-full truncate px-0.5">{accountName(a, accounts)}</span>
-      </button>
+      <NavLink
+        key={e.key}
+        to={to}
+        end={end}
+        // Sections are tabs, not steps: switching doesn't add a history entry, so "back" (and the
+        // iOS edge swipe) never jumps between them – on the mail list the edge swipe opens the mailboxes.
+        replace
+        onClick={isMail ? (ev) => { ev.preventDefault(); navigate(scopePath(scopeRaw), { replace: true }); } : undefined}
+        className={({ isActive }) => cls(isMail ? inMail : isActive)}
+        {...(isMail && layout.boxes.length > 1 ? contextMenu(mailMenu) : {})}
+      >
+        {({ isActive }) => {
+          const on = isMail ? inMail : isActive;
+          return (
+            <>
+              {/* The mail tab is the picked mailbox: its symbol and name ("iCloud"). */}
+              <span key={String(on)} className={cn("press inline-flex", on && "animate-pop")}>
+                {isMail && picked ? <AccountIcon account={picked} className="size-[24px]" strokeWidth={2} /> : <Icon className="size-[24px]" strokeWidth={2} />}
+              </span>
+              <span className="max-w-full truncate px-0.5">{isMail && picked ? accountName(picked, accounts) : t(key)}</span>
+            </>
+          );
+        }}
+      </NavLink>
     );
   });
   return (

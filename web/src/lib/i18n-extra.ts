@@ -383,8 +383,8 @@ export const extraDe = {
   "navLayout.show": "Wieder anzeigen",
   "navLayout.customise": "Seitenleiste anpassen …",
   "settings.navigation": "Seitenleiste",
-  "navLayout.intro": "Reihenfolge und Inhalt der Seitenleiste – auf allen Geräten gleich. Die ersten vier sichtbaren Einträge sind am iPhone die Tabs unten, der Rest liegt unter „Mehr“.",
-  "navLayout.visible": "In der Seitenleiste",
+  "navLayout.intro": "Reihenfolge und Inhalt der Seitenleiste – auf allen Geräten gleich. Die ersten vier Bereiche sind am iPhone die Tabs unten, der Rest liegt unter „Mehr“.",
+  "navLayout.visible": "Bereiche",
   "navLayout.hidden": "Ausgeblendet",
   "navLayout.hiddenEmpty": "Nichts ausgeblendet.",
   "navLayout.tab": "Tab",
@@ -397,6 +397,8 @@ export const extraDe = {
   "accountIcon.brands": "Anbieter",
   "accountIcon.symbols": "Symbole",
   "accountIcon.change": "Symbol ändern …",
+  "navLayout.boxes": "Postfächer unter „Mail“",
+  "navLayout.boxesHint": "Ein Klick auf „Mail“ klappt die Postfächer auf und zu. Am iPhone zeigt der Mail-Tab das gewählte Postfach – lange drücken wechselt es.",
 };
 export const extraEn: Record<keyof typeof extraDe, string> = {
   "common.ok": "OK",
@@ -783,7 +785,7 @@ export const extraEn: Record<keyof typeof extraDe, string> = {
   "navLayout.customise": "Customise sidebar …",
   "settings.navigation": "Sidebar",
   "navLayout.intro": "Order and contents of the sidebar – the same on every device. On a phone the first four visible entries are the tabs at the bottom, the rest sit under “More”.",
-  "navLayout.visible": "In the sidebar",
+  "navLayout.visible": "Sections",
   "navLayout.hidden": "Hidden",
   "navLayout.hiddenEmpty": "Nothing hidden.",
   "navLayout.tab": "Tab",
@@ -796,4 +798,6 @@ export const extraEn: Record<keyof typeof extraDe, string> = {
   "accountIcon.brands": "Providers",
   "accountIcon.symbols": "Symbols",
   "accountIcon.change": "Change symbol …",
+  "navLayout.boxes": "Mailboxes under “Mail”",
+  "navLayout.boxesHint": "Clicking “Mail” folds the mailboxes. On a phone the mail tab shows the picked mailbox – long press to switch.",
 };
