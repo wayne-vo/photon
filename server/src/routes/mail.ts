@@ -234,6 +234,16 @@ function publicRule(r: rules.RuleRow) {
 }
 
 
+// ---------- trusted senders (no phishing hints) ----------
+/** "address" when this exact sender is trusted, "domain" when its whole domain is, else null. */
+function trustOf(userId: string, address: string): "address" | "domain" | null {
+  const a = address.toLowerCase();
+  const d = baseDomain(a.split("@")[1] || "");
+  const rows = all<{ value: string }>("SELECT value FROM trusted_senders WHERE user_id = ? AND value IN (?, ?)", userId, a, `@${d}`);
+  if (rows.some((r) => r.value === a)) return "address";
+  return rows.length ? "domain" : null;
+}
+
 // ---------- phishing hints ----------
 const BRANDS = ["paypal", "amazon", "apple", "icloud", "microsoft", "outlook", "netflix", "dhl", "sparkasse", "volksbank", "commerzbank", "deutsche bank", "postbank", "ing", "n26", "telekom", "vodafone", "ebay", "google", "facebook", "instagram", "whatsapp", "dpd", "hermes", "elster", "finanzamt"];
 function phishingHints(userId: string, m: MessageRow, misleading: { shown: string; target: string }[]) {
@@ -850,6 +860,9 @@ export const mailRoutes = new Hono<AppEnv>()
     const prefs = JSON.parse(user.prefs || "{}") as { mailImages?: "always" | "ask" };
     const images = c.req.query("images") === "1" || !!contact?.images || prefs.mailImages !== "ask";
     const prepared = b.html ? prepareHtml(b.html, { id: m.id, inline: atts.filter((a) => a.inline && a.cid), images }) : null;
+    const trusted = trustOf(user.id, m.from_addr);
+    // Trusted: no warning box and no red outline around links.
+    if (prepared && trusted) prepared.styles = prepared.styles.replace(/\s*a\[data-photon-warn\]\{[^}]*\}/g, "");
     const headers = JSON.parse(b.headers || "{}") as Record<string, string>;
     let unsubscribe: string | null = null;
     try {
@@ -869,7 +882,9 @@ export const mailRoutes = new Hono<AppEnv>()
       unsubscribe,
       contact: { vip: !!contact?.vip, blocked: !!contact?.blocked, images: !!contact?.images },
       mailer: headers["x-mailer"] || null,
-      warnings: phishingHints(user.id, m, prepared?.misleading ?? []),
+      warnings: trusted ? [] : phishingHints(user.id, m, prepared?.misleading ?? []),
+      trusted,
+      senderDomain: baseDomain(m.from_addr.split("@")[1] || ""),
       invite: await inviteInfo(user.id, m, atts).catch((e) => (console.warn(`[photon] invite ${m.id}: ${(e as Error).message}`), null)),
     });
   })
@@ -1151,6 +1166,23 @@ export const mailRoutes = new Hono<AppEnv>()
     const m = myMessage(user.id, Number(c.req.param("id")));
     const { file } = z.object({ file: z.string().max(300).default("") }).parse(await c.req.json().catch(() => ({})));
     return c.json(await paperlessSuggest(user.id, m.id, file || `${m.subject}.pdf`, await paperless.lists(user.id)));
+  })
+
+  /** Trusted senders (settings list). */
+  .get("/trusted", (c) =>
+    c.json(all<{ value: string; created_at: number }>("SELECT value, created_at FROM trusted_senders WHERE user_id = ? ORDER BY value", c.get("user").id).map((r) => ({ value: r.value, createdAt: r.created_at }))),
+  )
+  /** Trust one address ("a@b.de") or a whole domain ("@b.de" or "b.de"). */
+  .post("/trusted", async (c) => {
+    const { value } = z.object({ value: z.string().trim().toLowerCase().min(3).max(320) }).parse(await c.req.json());
+    const v = value.includes("@") && !value.startsWith("@") ? value : `@${baseDomain(value.replace(/^@/, ""))}`;
+    if (!/^[^@\s]*@[a-z0-9.-]+\.[a-z]{2,}$/.test(v)) throw new HTTPException(400, { message: "invalid" });
+    run("INSERT OR IGNORE INTO trusted_senders (user_id, value, created_at) VALUES (?, ?, ?)", c.get("user").id, v, Date.now());
+    return c.json({ value: v });
+  })
+  .delete("/trusted", (c) => {
+    run("DELETE FROM trusted_senders WHERE user_id = ? AND value = ?", c.get("user").id, (c.req.query("value") || "").toLowerCase());
+    return c.json({ ok: true });
   })
 
   /** Sender card: who is this, how often do they write, are they a contact. */
