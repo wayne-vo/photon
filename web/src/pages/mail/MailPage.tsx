@@ -484,11 +484,17 @@ function ListPane({ box, activeId, onOpen, onMenu, menuLabel }: { box: string; a
                 onSwipeLeft={() => void swipe(m, swipeLeft)}
                 onSwipeRight={() => void swipe(m, swipeRight)}
                 onContext={(x, y) => rowMenu(m, x, y)}
+                dragLabel={() => {
+                  const n = selected.has(m.id) ? selected.size : 1;
+                  return n > 1 ? t("mail.selected", { n }) : m.subject || t("mail.noSubject");
+                }}
                 onDragStart={(e) => {
                   // Several selected mails move together; else the dragged one.
                   const rows = (selected.has(m.id) ? messages.filter((x) => selected.has(x.id)) : [m]).map((x) => ({ id: x.id, accountId: x.accountId, count: x.count }));
                   e.dataTransfer.setData(DRAG_MIME, JSON.stringify({ rows, threads } satisfies DragMails));
                   e.dataTransfer.effectAllowed = "move";
+                  // Folders hidden (iPad, narrow window)? MailPage opens them for the drop.
+                  window.dispatchEvent(new CustomEvent(MAIL_DRAG_EVENT));
                   const ghost = document.createElement("div");
                   ghost.textContent = rows.length > 1 ? t("mail.selected", { n: rows.length }) : m.subject || t("mail.noSubject");
                   ghost.className = "fixed -top-40 left-0 max-w-[260px] truncate rounded-xl bg-accent px-3 py-1.5 text-[13px] font-semibold text-white shadow-float";
@@ -553,9 +559,12 @@ function MailboxesScreen({ onNewFolder }: { onNewFolder: (accountId: number) => 
   );
 }
 
-function NavDrawer({ onClose, onNewFolder }: { onClose: () => void; onNewFolder: (accountId: number) => void }) {
+/** Fired when mails start being dragged from the list. */
+const MAIL_DRAG_EVENT = "photon:mail-drag";
+
+function NavDrawer({ onClose, onNewFolder, drop }: { onClose: () => void; onNewFolder: (accountId: number) => void; drop?: boolean }) {
   return (
-    <div className="fixed inset-0 z-[60] xl:hidden">
+    <div className={cn("fixed inset-0 z-[60]", !drop && "xl:hidden")}>
       <div className="absolute inset-0 bg-black/30" onClick={onClose} />
       <div className="absolute inset-y-0 left-0 w-[300px] overflow-y-auto border-r border-line glass p-3 pt-[max(1rem,env(safe-area-inset-top))] shadow-float animate-fade-up">
         <MailboxNav onNavigate={onClose} onNewFolder={(a) => onNewFolder(a.id)} />
@@ -574,7 +583,8 @@ export function MailPage() {
   const wide = useWide("(min-width: 740px)");
   const xl = useWide("(min-width: 1280px)");
   const allAccounts = useAccounts();
-  const [drawer, setDrawer] = useState(false);
+  /** "drop": opened by itself while mails are dragged, closes when the drag ends. */
+  const [drawer, setDrawer] = useState<false | "menu" | "drop">(false);
   const [cols, setCols] = useMailCols();
   // Room for the columns: the reader keeps READER_MIN, the list gives way first.
   const [rootEl, setRootEl] = useState<HTMLDivElement | null>(null);
@@ -804,6 +814,21 @@ export function MailPage() {
     position: nb.index >= 0 ? { index: nb.index, total: nb.total } : undefined,
   };
 
+  // Dragging mails while the folders are out of sight (iPad, narrow window, column hidden): open them
+  // beside the list for the drop, close again when the drag ends.
+  const foldersHidden = wide && !(xl && !cols.navHidden);
+  useEffect(() => {
+    if (!foldersHidden) return;
+    const start = () => window.setTimeout(() => setDrawer((d) => d || "drop"), 0);
+    const end = () => window.setTimeout(() => setDrawer((d) => (d === "drop" ? false : d)), 0);
+    window.addEventListener(MAIL_DRAG_EVENT, start);
+    document.addEventListener("dragend", end);
+    return () => {
+      window.removeEventListener(MAIL_DRAG_EVENT, start);
+      document.removeEventListener("dragend", end);
+    };
+  }, [foldersHidden]);
+
   if (!wide) {
     return (
       <div className="mail-root">
@@ -857,7 +882,7 @@ export function MailPage() {
   const resizeList = (w: number) => setCols({ list: Math.min(listMax, Math.max(LIST_MIN, w)) });
 
   return (
-    <div className="mail-root flex" ref={setRootEl}>
+    <div className="mail-root flex" ref={setRootEl} data-drop-drawer={navShown ? undefined : ""}>
       {navShown && (
         <aside style={{ width: navW }} className="shrink-0 overflow-y-auto px-3 py-4">
           <button onClick={() => openCompose()} className="mb-3 flex h-11 w-full items-center justify-center gap-2 rounded-2xl bg-accent-gradient text-[15px] font-semibold text-white shadow-[0_8px_24px_-10px_var(--accent)]">
@@ -874,7 +899,7 @@ export function MailPage() {
           box={box}
           activeId={id}
           onOpen={open}
-          onMenu={!xl ? () => setDrawer(true) : cols.navHidden ? () => setCols({ navHidden: false }) : undefined}
+          onMenu={!xl ? () => setDrawer("menu") : cols.navHidden ? () => setCols({ navHidden: false }) : undefined}
           menuLabel={xl && cols.navHidden ? t("mail.cols.showNav") : undefined}
         />
       </section>
@@ -891,7 +916,7 @@ export function MailPage() {
           </div>
         )}
       </section>
-      {drawer && <NavDrawer onClose={() => setDrawer(false)} onNewFolder={(a) => { setDrawer(false); setNewFolder(a); }} />}
+      {drawer && <NavDrawer drop={drawer === "drop"} onClose={() => setDrawer(false)} onNewFolder={(a) => { setDrawer(false); setNewFolder(a); }} />}
       {newFolder && <NewFolderDialog accountId={newFolder} onClose={() => setNewFolder(null)} />}
     </div>
   );

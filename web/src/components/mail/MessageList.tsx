@@ -5,6 +5,7 @@ import { accountName, displayName, initials, listDate, senderColor, type Account
 import { cn } from "@/components/ui";
 import { usePref } from "@/lib/prefs";
 import { EASE_OUT_FAST, haptic, SPRING } from "@/lib/motion";
+import { dropTargetVisible, longPressDragHandlers, touchDragging, touchLifted } from "@/lib/touchDrag";
 
 /** Addresses without a picture this session (no second request). */
 const noPicture = new Set<string>();
@@ -83,6 +84,12 @@ function useSwipe(onLeft: (() => void) | undefined, onRight: (() => void) | unde
     onPointerMove: (e: RPointerEvent) => {
       const s = start.current;
       if (!s || s.id !== e.pointerId) return;
+      // A long press lifted the row for dragging onto a folder: no swipe.
+      if (touchLifted()) {
+        start.current = null;
+        if (s.locked === "x") reset();
+        return;
+      }
       const x = e.clientX - s.x;
       const y = e.clientY - s.y;
       if (!s.locked) {
@@ -178,7 +185,7 @@ function SwipeBack({ kind, side, dx, armed, unread, flagged }: { kind: SwipeKind
 }
 
 export function MessageRow({
-  m, account, allAccounts, active, selected, selecting, showAccount, onOpen, onToggleSelect, onSwipeLeft, onSwipeRight, swipeLeft = "delete", swipeRight = "read", onContext, onDragStart,
+  m, account, allAccounts, active, selected, selecting, showAccount, onOpen, onToggleSelect, onSwipeLeft, onSwipeRight, swipeLeft = "delete", swipeRight = "read", onContext, onDragStart, dragLabel,
 }: {
   m: MessageSummary;
   account?: Account;
@@ -195,15 +202,27 @@ export function MessageRow({
   swipeLeft?: SwipeKind;
   swipeRight?: SwipeKind;
   onContext: (x: number, y: number) => void;
-  /** Mouse/trackpad drag onto a folder. */
+  /** Drag onto a folder – mouse/trackpad natively, a finger after a long press (lib/touchDrag.ts). */
   onDragStart?: (e: React.DragEvent) => void;
+  /** Text of the bubble under the finger while dragging. */
+  dragLabel?: () => string;
 }) {
   const { t, locale } = useT();
   const { dx, mode, armed, side, handlers, swiping } = useSwipe(selecting || swipeLeft === "none" ? undefined : onSwipeLeft, selecting || swipeRight === "none" ? undefined : onSwipeRight);
   const ownSent = m.role === "sent" || m.role === "drafts";
   const who = ownSent ? (m.to[0] ? `${t("mail.to")} ${displayName(m.to[0])}` : t("mail.noRecipient")) : m.fromName || m.from;
   const unread = m.unreadCount > 0;
-  const longPress = useRef<number | undefined>(undefined);
+  // Long press: lifts the row for dropping onto a folder (iPad, wide windows); letting go without
+  // moving – or on the iPhone, where no folder is in sight – opens the menu as before.
+  const latest = useRef({ onContext, dragLabel, canDrag: !!onDragStart });
+  latest.current = { onContext, dragLabel, canDrag: !!onDragStart };
+  const press = useRef<ReturnType<typeof longPressDragHandlers> | null>(null);
+  press.current ??= longPressDragHandlers({
+    label: () => latest.current.dragLabel?.() ?? "",
+    onHold: (x, y) => latest.current.onContext(x, y),
+    // A folder in sight, or a mail view that opens its folders for the drop (iPad).
+    canLift: () => latest.current.canDrag && (dropTargetVisible() || !!document.querySelector("[data-drop-drawer]")),
+  });
   return (
     <div data-flip={m.id} className="relative z-[1] overflow-hidden bg-surface">
       {side !== 0 && <SwipeBack kind={side > 0 ? swipeRight : swipeLeft} side={side} dx={dx} armed={armed || mode === "fly"} unread={unread} flagged={m.flaggedAny} />}
@@ -215,7 +234,7 @@ export function MessageRow({
         draggable={!!onDragStart}
         onDragStart={onDragStart}
         onClick={(e) => {
-          if (swiping()) return;
+          if (swiping() || touchDragging()) return;
           if (selecting || e.metaKey || e.ctrlKey || e.shiftKey) onToggleSelect(e.shiftKey);
           else onOpen();
         }}
@@ -223,13 +242,10 @@ export function MessageRow({
           e.preventDefault();
           onContext(e.clientX, e.clientY);
         }}
-        onTouchStart={(e) => {
-          const p = e.touches[0];
-          longPress.current = window.setTimeout(() => onContext(p.clientX, p.clientY), 550);
-        }}
-        onTouchMove={() => window.clearTimeout(longPress.current)}
-        onTouchCancel={() => window.clearTimeout(longPress.current)}
-        onTouchEnd={() => window.clearTimeout(longPress.current)}
+        onTouchStart={press.current.onTouchStart}
+        onTouchMove={press.current.onTouchMove}
+        onTouchCancel={press.current.onTouchCancel}
+        onTouchEnd={press.current.onTouchEnd}
         style={{
           transform: dx ? `translate3d(${dx}px,0,0)` : undefined,
           transition: mode === "fly" ? `transform .26s ${EASE_OUT_FAST}` : mode === "drag" ? "none" : `transform .5s ${SPRING}, background-color .2s`,
