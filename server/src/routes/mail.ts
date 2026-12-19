@@ -202,6 +202,12 @@ function areaCondition(a: string | undefined): [string, string[]] {
   return a === "private" || a === "work" ? [" AND a.area = ?", [a]] : ["", []];
 }
 
+/** One mailbox only (the mailbox picked in the sidebar); empty = all mailboxes. */
+function accountCondition(v: string | number | undefined | null): [string, number[]] {
+  const id = Number(v);
+  return Number.isInteger(id) && id > 0 ? [" AND a.id = ?", [id]] : ["", []];
+}
+
 
 // ---------- rules ----------
 const ruleSchema = z.object({
@@ -712,15 +718,25 @@ export const mailRoutes = new Hono<AppEnv>()
       ? all<sync.FolderRow>(`SELECT * FROM folders WHERE account_id IN (${ids.map(() => "?").join(",")}) ORDER BY path`, ...ids).map(publicFolder)
       : [];
     const ts = now();
+    // Counters follow the mailbox picked in the sidebar (if any); the list of mailboxes doesn't.
+    const [sc, sp] = accountCondition(c.req.query("account"));
     const count = (cond: string, p: (string | number)[] = []) =>
       one<{ n: number }>(
         `SELECT count(*) AS n FROM messages m JOIN folders f ON f.id = m.folder_id JOIN accounts a ON a.id = m.account_id
-         LEFT JOIN contacts c ON c.user_id = a.user_id AND c.address = m.from_addr WHERE a.user_id = ?${ac} AND ${cond}`,
-        user.id, ...ap, ...p,
+         LEFT JOIN contacts c ON c.user_id = a.user_id AND c.address = m.from_addr WHERE a.user_id = ?${ac}${sc} AND ${cond}`,
+        user.id, ...ap, ...sp, ...p,
       )?.n ?? 0;
+    const unreadBy = Object.fromEntries(
+      all<{ id: number; n: number }>(
+        `SELECT m.account_id AS id, count(*) AS n FROM messages m JOIN folders f ON f.id = m.folder_id JOIN accounts a ON a.id = m.account_id
+         WHERE a.user_id = ?${ac} AND f.role = 'inbox' AND m.seen = 0 AND ${notSnoozed(ts)} GROUP BY m.account_id`,
+        user.id, ...ap,
+      ).map((r) => [r.id, r.n]),
+    );
     return c.json({
       accounts: accounts.map(publicAccount),
       folders,
+      unreadByAccount: unreadBy,
       counts: {
         inbox: count(`f.role = 'inbox' AND m.seen = 0 AND ${notSnoozed(ts)}`),
         vip: count(`c.vip = 1 AND m.seen = 0 AND f.role = 'inbox'`),
@@ -743,7 +759,10 @@ export const mailRoutes = new Hono<AppEnv>()
     const onlyUnread = c.req.query("unread") === "1";
     const threads = c.req.query("threads") !== "0" && !box.startsWith("drafts");
     const limit = Math.min(Number(c.req.query("limit")) || 60, 200);
-    const [ac, ap] = areaCondition(c.req.query("area"));
+    const [ac0, ap0] = areaCondition(c.req.query("area"));
+    const [sc, sp] = accountCondition(c.req.query("account"));
+    const ac = ac0 + sc;
+    const ap: (string | number)[] = [...ap0, ...sp];
     let cond: string;
     let params: (string | number)[];
     if (q && box === "search") {
@@ -997,10 +1016,13 @@ export const mailRoutes = new Hono<AppEnv>()
   /** Mark everything unread in a list ("box", optionally one area) as read. */
   .post("/read-all", async (c) => {
     const user = c.get("user");
-    const b = z.object({ box: z.string().max(60), area: z.string().max(10).optional() }).parse(await c.req.json());
+    const b = z.object({ box: z.string().max(60), area: z.string().max(10).optional(), account: z.number().int().nullable().optional() }).parse(await c.req.json());
     if (b.box.startsWith("folder:")) myFolder(user.id, Number(b.box.split(":")[1]));
     const [cond, params] = boxCondition(b.box);
-    const [ac, ap] = areaCondition(b.area);
+    const [ac0, ap0] = areaCondition(b.area);
+    const [sc, sp] = accountCondition(b.account);
+    const ac = ac0 + sc;
+    const ap: (string | number)[] = [...ap0, ...sp];
     const ids = all<{ id: number }>(
       `SELECT m.id FROM messages m JOIN folders f ON f.id = m.folder_id JOIN accounts a ON a.id = m.account_id
        LEFT JOIN contacts c ON c.user_id = a.user_id AND c.address = m.from_addr

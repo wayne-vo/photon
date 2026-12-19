@@ -3,16 +3,17 @@ import { NavLink, useNavigate } from "react-router";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle, Archive, CalendarClock, ChevronDown, ChevronRight, Clock, File, FileText, Flag, Folder, FolderPlus, Inbox,
-  Mail, MailOpen, Newspaper, Paperclip, Pencil, Receipt, RefreshCw, Send, Settings, ShieldAlert, Star, Sun, Trash2, Eraser, EyeOff,
+  Layers, Mail, MailOpen, Newspaper, Paperclip, Pencil, Receipt, RefreshCw, Send, Settings, ShieldAlert, Star, Sun, Trash2, Eraser, EyeOff,
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { errorMessage, useT, type MessageKey } from "@/lib/i18n";
 import {
-  accountName, boxPath, DRAG_MIME, expandThreadIds, invalidateMail, undo, useAccounts, useArea, useMailAction, useOverview,
-  type Account, type AreaFilter, type DragMails, type Folder as FolderT,
+  accountName, boxPath, DRAG_MIME, expandThreadIds, invalidateMail, scopePath, setScope, undo, useAccounts, useArea, useMailAction, useOverview,
+  useScope, type Account, type AreaFilter, type DragMails, type Folder as FolderT,
 } from "@/lib/mail";
 import { contextMenu, type MenuItem } from "@/components/Menu";
 import { useOfflineQueue } from "@/lib/offlineOutbox";
+import { useOrderedAccounts } from "@/lib/navLayout";
 import { askConfirm, askText } from "@/components/Prompt";
 import { toast } from "@/components/Toast";
 import { cn } from "@/components/ui";
@@ -20,9 +21,9 @@ import { cn } from "@/components/ui";
 type T = ReturnType<typeof useT>["t"];
 
 /** "Mark all as read" for a list, with undo. */
-export async function markBoxRead(qc: QueryClient, t: T, box: string, area: AreaFilter) {
+export async function markBoxRead(qc: QueryClient, t: T, box: string, area: AreaFilter, account?: number | null) {
   try {
-    const r = await api<{ count: number; undo: string | null }>("/mail/read-all", { body: { box, area } });
+    const r = await api<{ count: number; undo: string | null }>("/mail/read-all", { body: { box, area, account: account ?? null } });
     void invalidateMail(qc);
     toast({
       text: r.count ? t("menu.markedRead", { n: r.count }) : t("menu.nothingUnread"),
@@ -33,7 +34,7 @@ export async function markBoxRead(qc: QueryClient, t: T, box: string, area: Area
   }
 }
 
-async function refresh(qc: QueryClient, t: T, body: { accountId?: number; folderId?: number }) {
+export async function refresh(qc: QueryClient, t: T, body: { accountId?: number; folderId?: number }) {
   await api("/mail/sync", { body }).catch(() => undefined);
   window.setTimeout(() => void invalidateMail(qc), 1500);
   toast({ text: t("mail.checking"), ms: 2000 });
@@ -118,20 +119,79 @@ export function folderName(f: FolderT, t: (k: MessageKey) => string) {
   return ROLE_KEY[f.role] ? t(ROLE_KEY[f.role]) : f.name;
 }
 
-function AccountSection({ account, folders, onNavigate, onNewFolder }: { account: Account; folders: FolderT[]; onNavigate?: () => void; onNewFolder?: (a: Account) => void }) {
+/** Right-click menu of a mailbox (mailbox column and app sidebar). */
+export function accountMenuItems({ qc, t, navigate, account, all, onNewFolder }: {
+  qc: QueryClient; t: T; navigate: (to: string) => void; account: Account; all?: Account[]; onNewFolder?: (a: Account) => void;
+}): MenuItem[] {
+  const name = accountName(account, all);
+  return [
+    { label: t("common.refresh"), icon: <RefreshCw />, onClick: () => void refresh(qc, t, { accountId: account.id }) },
+    { label: t("menu.markAllRead"), icon: <MailOpen />, onClick: () => void markBoxRead(qc, t, `inbox:${account.id}`, "all") },
+    { label: t("common.rename"), icon: <Pencil />, separator: true, onClick: () => void renameAccount(qc, t, account, all) },
+    ...(onNewFolder ? [{ label: t("mail.folder.new"), icon: <FolderPlus />, onClick: () => onNewFolder(account) }] : []),
+    { label: t("menu.mailboxSettings"), icon: <Settings />, separator: true, onClick: () => navigate(`/settings/mailboxes?edit=${account.id}`) },
+    {
+      label: t("menu.disableMailbox"),
+      icon: <EyeOff />,
+      onClick: async () => {
+        if (!(await askConfirm({ title: t("menu.disableMailbox"), text: t("menu.disableMailboxText", { name }), confirm: t("menu.disable") }))) return;
+        await api(`/mail/accounts/${account.id}`, { method: "PATCH", body: { enabled: false } });
+        void qc.invalidateQueries({ queryKey: ["mail"] });
+      },
+    },
+  ];
+}
+
+/** Phones (no app sidebar): the mailboxes as chips above the folders – tap one to show only that mailbox. */
+function ScopeChips({ accounts, scope, onNavigate }: { accounts: Account[]; scope: number | null; onNavigate?: () => void }) {
+  const { t } = useT();
+  const navigate = useNavigate();
+  const qc = useQueryClient();
+  const unread = useOverview().data?.unreadByAccount ?? {};
+  if (accounts.length < 2) return null;
+  const pick = (s: number | "all") => {
+    navigate(scopePath(s), { replace: true });
+    setScope(s);
+    onNavigate?.();
+  };
+  const chip = (active: boolean) =>
+    cn("press inline-flex h-9 shrink-0 items-center gap-2 rounded-full border px-3.5 text-[14px] font-semibold transition", active ? "border-accent bg-accent-soft text-fg" : "border-line text-muted");
+  return (
+    <div className="no-scrollbar -mx-1 mb-4 flex gap-2 overflow-x-auto px-1 md:hidden">
+      {accounts.map((a) => (
+        <button key={a.id} onClick={() => pick(a.id)} className={chip(scope === a.id)} {...contextMenu(() => accountMenuItems({ qc, t, navigate, account: a, all: accounts }))}>
+          <span className="size-2.5 rounded-full" style={{ background: a.color }} />
+          {accountName(a, accounts)}
+          {!!unread[a.id] && <span className="text-[12.5px] text-subtle tabular-nums">{unread[a.id]}</span>}
+        </button>
+      ))}
+      <button onClick={() => pick("all")} className={chip(scope === null)}>
+        <Layers className="size-4" /> {t("mail.allMailboxes")}
+      </button>
+    </div>
+  );
+}
+
+function AccountSection({ account, folders, onNavigate, onNewFolder, solo }: {
+  account: Account; folders: FolderT[]; onNavigate?: () => void; onNewFolder?: (a: Account) => void;
+  /** The only mailbox shown (picked in the sidebar): no folding, folders always visible. */
+  solo?: boolean;
+}) {
   const { t } = useT();
   const qc = useQueryClient();
   const navigate = useNavigate();
   const accounts = useAccounts();
   const storageKey = `photon.nav.${account.id}`;
-  const [open, setOpen] = useState(() => {
+  const [openStored, setOpen] = useState(() => {
     try {
       return localStorage.getItem(storageKey) !== "0";
     } catch {
       return true;
     }
   });
+  const open = solo || openStored;
   const toggle = () => {
+    if (solo) return;
     setOpen(!open);
     try {
       localStorage.setItem(storageKey, open ? "0" : "1");
@@ -159,23 +219,12 @@ function AccountSection({ account, folders, onNavigate, onNewFolder }: { account
     }
   };
 
-  const accountMenu = (): MenuItem[] => [
-    { label: t("common.refresh"), icon: <RefreshCw />, onClick: () => void refresh(qc, t, { accountId: account.id }) },
-    { label: t("menu.markAllRead"), icon: <MailOpen />, onClick: () => void markBoxRead(qc, t, `inbox:${account.id}`, "all") },
-    { label: t("common.rename"), icon: <Pencil />, separator: true, onClick: () => void renameAccount(qc, t, account, accounts.data) },
-    ...(canFolders && onNewFolder ? [{ label: t("mail.folder.new"), icon: <FolderPlus />, onClick: () => onNewFolder(account) }] : []),
-    { label: open ? t("menu.collapse") : t("menu.expand"), icon: open ? <ChevronRight /> : <ChevronDown />, onClick: toggle },
-    { label: t("menu.mailboxSettings"), icon: <Settings />, separator: true, onClick: () => navigate(`/settings/mailboxes?edit=${account.id}`) },
-    {
-      label: t("menu.disableMailbox"),
-      icon: <EyeOff />,
-      onClick: async () => {
-        if (!(await askConfirm({ title: t("menu.disableMailbox"), text: t("menu.disableMailboxText", { name }), confirm: t("menu.disable") }))) return;
-        await api(`/mail/accounts/${account.id}`, { method: "PATCH", body: { enabled: false } });
-        void qc.invalidateQueries({ queryKey: ["mail"] });
-      },
-    },
-  ];
+  const accountMenu = (): MenuItem[] => {
+    const items = accountMenuItems({ qc, t, navigate, account, all: accounts.data, onNewFolder: canFolders ? onNewFolder : undefined });
+    if (solo) return items;
+    items.splice(items.length - 2, 0, { label: open ? t("menu.collapse") : t("menu.expand"), icon: open ? <ChevronRight /> : <ChevronDown />, onClick: toggle });
+    return items;
+  };
 
   const folderMenu = (f: FolderT): MenuItem[] => {
     const own = !f.role || f.role === "";
@@ -233,13 +282,13 @@ function AccountSection({ account, folders, onNavigate, onNewFolder }: { account
 
   const headCtx = contextMenu(accountMenu);
   return (
-    <div className="mt-4">
+    <div className={solo ? "" : "mt-4"}>
       <div className="group flex items-center gap-1 px-1" {...headCtx}>
-        <button onClick={toggle} title={account.email} className="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-1.5 py-1 text-left">
+        <button onClick={toggle} title={account.email} className={cn("flex min-w-0 flex-1 items-center gap-2 rounded-lg px-1.5 py-1 text-left", solo && "cursor-default")}>
           <span className="size-2.5 shrink-0 rounded-full" style={{ background: account.color }} />
           <span className="min-w-0 flex-1 truncate text-[13.5px] font-bold text-muted">{name}</span>
           {account.state === "error" && <AlertTriangle className="size-3.5 shrink-0 text-warning" />}
-          {open ? <ChevronDown className="size-3.5 text-subtle" /> : <ChevronRight className="size-3.5 text-subtle" />}
+          {!solo && (open ? <ChevronDown className="size-3.5 text-subtle" /> : <ChevronRight className="size-3.5 text-subtle" />)}
         </button>
         {onNewFolder && canFolders && (
           <button onClick={() => onNewFolder(account)} title={t("mail.folder.new")} className="rounded-lg p-1 text-subtle opacity-0 transition group-hover:opacity-100 hover:text-fg max-md:opacity-100">
@@ -281,7 +330,10 @@ export function MailboxNav({ onNavigate, onNewFolder }: { onNavigate?: () => voi
     toast({ text: t("mail.done.flagged") });
   };
   const d = overview.data;
-  const accounts = d?.accounts.filter((a) => a.enabled) ?? [];
+  const accounts = useOrderedAccounts(d?.accounts.filter((a) => a.enabled) ?? []);
+  // One mailbox picked in the sidebar: only its folders, and the overview boxes count only its mails.
+  const scope = useScope();
+  const scoped = scope ? accounts.find((a) => a.id === scope) : undefined;
   // The overview (All inboxes, Today, Unread, …) folds away for people who only look at one mailbox.
   const [smartOpen, setSmartOpen] = useState(() => {
     try {
@@ -298,7 +350,7 @@ export function MailboxNav({ onNavigate, onNewFolder }: { onNavigate?: () => voi
       /* ignore */
     }
   };
-  const smart: { box: string; icon: typeof Inbox; key: MessageKey; count?: number; color?: string }[] = [
+  const allSmart: { box: string; icon: typeof Inbox; key: MessageKey; count?: number; color?: string }[] = [
     { box: "inbox", icon: Inbox, key: "mail.box.allInboxes", count: d?.counts.inbox, color: "var(--accent)" },
     { box: "today", icon: Sun, key: "mail.box.today", count: d?.counts.today, color: "#f59e0b" },
     { box: "unread", icon: Mail, key: "mail.box.unread", color: "#3b82f6" },
@@ -310,17 +362,27 @@ export function MailboxNav({ onNavigate, onNewFolder }: { onNavigate?: () => voi
     { box: "drafts", icon: FileText, key: "mail.box.drafts", count: d?.counts.drafts, color: "#8b5cf6" },
     { box: "sent", icon: Send, key: "mail.box.sent", color: "#0ea5e9" },
   ];
+  // Inbox, drafts and sent are the mailbox's own folders when one is picked.
+  const smart = scoped ? allSmart.filter((s) => !["inbox", "drafts", "sent"].includes(s.box)) : allSmart;
+  const acc = scoped?.id ?? null;
   const smartCtx = contextMenu(() => [
     { label: smartOpen ? t("menu.collapse") : t("menu.expand"), icon: smartOpen ? <ChevronRight /> : <ChevronDown />, onClick: toggleSmart },
-    { label: t("menu.markAllRead"), icon: <MailOpen />, onClick: () => void markBoxRead(qc, t, "inbox", area) },
+    { label: t("menu.markAllRead"), icon: <MailOpen />, onClick: () => void markBoxRead(qc, t, "inbox", area, acc) },
     { label: t("common.refresh"), icon: <RefreshCw />, onClick: () => void refresh(qc, t, {}) },
   ]);
+  const smartCount = scoped ? (d?.counts.today ?? 0) : (d?.counts.inbox ?? 0);
   return (
     <div>
+      <ScopeChips accounts={accounts} scope={scoped ? scoped.id : null} onNavigate={onNavigate} />
+      {scoped && (
+        <div className="mb-4">
+          <AccountSection account={scoped} folders={d?.folders.filter((f) => f.accountId === scoped.id) ?? []} onNavigate={onNavigate} onNewFolder={onNewFolder} solo />
+        </div>
+      )}
       <div className="flex items-center gap-1 px-1" {...smartCtx}>
         <button onClick={toggleSmart} aria-expanded={smartOpen} className="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-1.5 py-1 text-left">
           <span className="min-w-0 flex-1 truncate text-[13.5px] font-bold text-muted">{t("mail.smartBoxes")}</span>
-          {!smartOpen && !!d?.counts.inbox && <span className="text-[12.5px] text-subtle tabular-nums">{d.counts.inbox}</span>}
+          {!smartOpen && !!smartCount && <span className="text-[12.5px] text-subtle tabular-nums">{smartCount}</span>}
           {smartOpen ? <ChevronDown className="size-3.5 text-subtle" /> : <ChevronRight className="size-3.5 text-subtle" />}
         </button>
         {/* Lines the chevron up with the mailbox headers, which carry a "new folder" button there. */}
@@ -340,7 +402,7 @@ export function MailboxNav({ onNavigate, onNewFolder }: { onNavigate?: () => voi
             onNavigate={onNavigate}
             onDropMails={s.box === "flagged" ? (d) => void flagDropped(d) : undefined}
             menu={() => [
-              ...(["drafts", "sent"].includes(s.box) ? [] : [{ label: t("menu.markAllRead"), icon: <MailOpen />, onClick: () => void markBoxRead(qc, t, s.box, area) }]),
+              ...(["drafts", "sent"].includes(s.box) ? [] : [{ label: t("menu.markAllRead"), icon: <MailOpen />, onClick: () => void markBoxRead(qc, t, s.box, area, acc) }]),
               { label: t("common.refresh"), icon: <RefreshCw />, onClick: () => void refresh(qc, t, {}) },
             ]}
           />
@@ -351,7 +413,7 @@ export function MailboxNav({ onNavigate, onNewFolder }: { onNavigate?: () => voi
         <Row to="/newsletters" icon={Newspaper} label={t("news.title")} color="#0d9488" onNavigate={onNavigate} end={false} />
       </div>
       </div>
-      {accounts.map((a) => (
+      {!scoped && accounts.map((a) => (
         <AccountSection key={a.id} account={a} folders={d?.folders.filter((f) => f.accountId === a.id) ?? []} onNavigate={onNavigate} onNewFolder={onNewFolder} />
       ))}
     </div>

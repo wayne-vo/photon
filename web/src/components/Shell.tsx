@@ -1,12 +1,15 @@
 import { lazy, Suspense, useEffect, useState, useSyncExternalStore } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { BookUser, CalendarDays, Inbox, ListTodo, LogOut, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Settings, Sparkles, Sun, WifiOff } from "lucide-react";
+import { AlertTriangle, ArrowDown, ArrowDownToLine, ArrowUp, ArrowUpToLine, EyeOff, Layers, LogOut, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Settings, SlidersHorizontal, WifiOff } from "lucide-react";
 import { closeDialog, useDialog } from "@/lib/dialogs";
 import { usePref } from "@/lib/prefs";
 import { api, useMe } from "@/lib/api";
-import { useT, type MessageKey } from "@/lib/i18n";
-import { useMailEvents, useOverview } from "@/lib/mail";
+import { useT } from "@/lib/i18n";
+import { accountName, scopePath, setScope, useMailEvents, useOverview, useResolveScope, useScope, useScopeRaw, type Account, type MailScope } from "@/lib/mail";
+import { useNavLayout } from "@/lib/navLayout";
+import { accountMenuItems } from "./mail/MailboxNav";
+import { contextMenu, type MenuItem } from "./Menu";
 import { trackVisibility } from "@/lib/push";
 import { Composer } from "./mail/Composer";
 import { Toaster, toast } from "./Toast";
@@ -22,15 +25,6 @@ import { useViewer } from "@/lib/viewer";
 import { cn } from "./ui";
 import { ErrorBoundary } from "./ErrorBoundary";
 
-const mainNav: { to: string; key: MessageKey; icon: typeof Inbox; end?: boolean; phone?: boolean }[] = [
-  { to: "/today", key: "nav.today", icon: Sun, phone: true },
-  { to: "/", key: "nav.mail", icon: Inbox, end: true, phone: true },
-  { to: "/calendar", key: "nav.calendar", icon: CalendarDays, phone: true },
-  { to: "/tasks", key: "nav.tasks", icon: ListTodo, phone: true },
-  // On phones the contacts sit under "Mehr" (five tabs at most).
-  { to: "/contacts", key: "nav.contacts", icon: BookUser },
-  { to: "/claude", key: "nav.claude", icon: Sparkles },
-];
 
 const AttachmentViewer = lazy(() => import("@/components/mail/AttachmentViewer").then((m) => ({ default: m.AttachmentViewer })));
 const PaperlessHost = lazy(() => import("@/components/Paperless").then((m) => ({ default: m.PaperlessHost })));
@@ -153,10 +147,59 @@ function useSidebarCollapsed(): [boolean, (v: boolean) => void] {
   ];
 }
 
+/** Right-click entries every sidebar entry shares: move it, hide it, open the layout settings. */
+function useEntryMenu() {
+  const { t } = useT();
+  const navigate = useNavigate();
+  const layout = useNavLayout();
+  return (key: string): MenuItem[] => {
+    const vis = layout.visible.map((e) => e.key);
+    const i = vis.indexOf(key);
+    return [
+      { label: t("navLayout.up"), icon: <ArrowUp />, separator: true, disabled: i <= 0, onClick: () => layout.move(key, -1) },
+      { label: t("navLayout.down"), icon: <ArrowDown />, disabled: i < 0 || i >= vis.length - 1, onClick: () => layout.move(key, 1) },
+      { label: t("navLayout.top"), icon: <ArrowUpToLine />, disabled: i <= 0, onClick: () => layout.toFirst(key) },
+      { label: t("navLayout.bottom"), icon: <ArrowDownToLine />, disabled: i < 0 || i >= vis.length - 1, onClick: () => layout.toLast(key) },
+      { label: t("navLayout.hide"), icon: <EyeOff />, onClick: () => layout.setHidden(key, true) },
+      { label: t("navLayout.customise"), icon: <SlidersHorizontal />, separator: true, onClick: () => navigate("/settings/navigation") },
+    ];
+  };
+}
+
+/** Opens a mailbox in the mail area, at the list it showed last. */
+function usePickScope() {
+  const navigate = useNavigate();
+  return (s: MailScope) => {
+    navigate(scopePath(s), { replace: true });
+    setScope(s);
+  };
+}
+
+/** Square mark for a mailbox: a coloured initial (tabs, narrow sidebar). */
+function AccountMark({ a, all, className }: { a: Account; all: Account[]; className?: string }) {
+  return (
+    <span className={cn("inline-flex size-6 shrink-0 items-center justify-center rounded-full text-[11.5px] font-bold text-white", className)} style={{ background: a.color }}>
+      {accountName(a, all).slice(0, 1).toUpperCase()}
+    </span>
+  );
+}
+
 function Sidebar() {
   const { t } = useT();
   const { pathname } = useLocation();
   const inMail = pathname === "/" || pathname.startsWith("/m/");
+  const navigate = useNavigate();
+  const scopeRaw = useScopeRaw();
+  const scope = useScope();
+  const qc = useQueryClient();
+  const layout = useNavLayout();
+  const entryMenu = useEntryMenu();
+  const pickScope = usePickScope();
+  const overview = useOverview();
+  const accounts = (overview.data?.accounts ?? []).filter((a) => a.enabled);
+  const unread = overview.data?.unreadByAccount ?? {};
+  // "Mail" stays unlit while the picked mailbox has its own entry (that one lights up instead).
+  const accountShown = layout.visible.some((e) => (e.kind === "account" && e.account.id === scope) || (e.kind === "all" && scope === null));
   const { user } = useMe();
   const logout = useLogout();
   const [collapsed, setCollapsed] = useSidebarCollapsed();
@@ -189,12 +232,58 @@ function Sidebar() {
       </div>
       <nav className="no-scrollbar mt-2 flex-1 overflow-y-auto px-3 pb-3">
         <div className="space-y-1">
-          {mainNav.map(({ to, key, icon: Icon, end }) => (
-            <NavLink key={to} to={to} end={end} replace title={t(key)} className={({ isActive }) => item(isActive || (to === "/" && inMail))}>
-              <Icon className="size-[20px] shrink-0" strokeWidth={2.1} />
-              <span className={label}>{t(key)}</span>
-            </NavLink>
-          ))}
+          {layout.visible.map((e) => {
+            if (e.kind === "page") {
+              const { to, label: key, icon: Icon, end } = e.page;
+              return (
+                <NavLink
+                  key={e.key}
+                  to={to}
+                  end={end}
+                  replace
+                  title={t(key)}
+                  // "Mail" opens the picked mailbox where it was left.
+                  onClick={to === "/" ? (ev) => { ev.preventDefault(); navigate(scopePath(scopeRaw), { replace: true }); } : undefined}
+                  className={({ isActive }) => item(to === "/" ? inMail && !accountShown : isActive)}
+                  {...contextMenu(() => entryMenu(e.key))}
+                >
+                  <Icon className="size-[20px] shrink-0" strokeWidth={2.1} />
+                  <span className={label}>{t(key)}</span>
+                </NavLink>
+              );
+            }
+            if (e.kind === "account") {
+              const a = e.account;
+              const active = inMail && scope === a.id;
+              const name = accountName(a, accounts);
+              return (
+                <button
+                  key={e.key}
+                  onClick={() => pickScope(a.id)}
+                  title={`${name} · ${a.email}`}
+                  aria-current={active ? "true" : undefined}
+                  className={cn(item(active), "w-full")}
+                  {...contextMenu(() => [...accountMenuItems({ qc, t, navigate, account: a, all: accounts }), ...entryMenu(e.key)])}
+                >
+                  <span className="relative inline-flex size-[20px] shrink-0 items-center justify-center">
+                    <AccountMark a={a} all={accounts} className={cn("size-[22px]", wide && "lg:hidden")} />
+                    <span className={cn("hidden size-2.5 rounded-full", wide && "lg:inline-block")} style={{ background: a.color }} />
+                    {!!unread[a.id] && <span className={cn("absolute -top-1 -right-1.5 size-2 rounded-full bg-accent ring-2 ring-side", wide && "lg:hidden")} />}
+                  </span>
+                  <span className={cn("min-w-0 flex-1 truncate text-left", label)}>{name}</span>
+                  {a.state === "error" && <AlertTriangle className={cn("size-3.5 shrink-0 text-warning", wide ? "hidden lg:inline" : "hidden")} />}
+                  {!!unread[a.id] && <span className={cn("text-[12.5px] tabular-nums opacity-80", wide ? "hidden lg:inline" : "hidden")}>{unread[a.id]}</span>}
+                </button>
+              );
+            }
+            const active = inMail && scope === null;
+            return (
+              <button key="all" onClick={() => pickScope("all")} title={t("mail.allMailboxes")} aria-current={active ? "true" : undefined} className={cn(item(active), "w-full")} {...contextMenu(() => entryMenu("all"))}>
+                <Layers className="size-[20px] shrink-0" strokeWidth={2.1} />
+                <span className={cn("text-left", label)}>{t("mail.allMailboxes")}</span>
+              </button>
+            );
+          })}
         </div>
         {collapsed && (
           <button onClick={() => setCollapsed(false)} title={t("nav.expand")} className={cn(item(false), "mt-3 hidden w-full lg:flex")}>
@@ -228,39 +317,70 @@ function TabBar() {
   const { t } = useT();
   const { pathname } = useLocation();
   const inMail = pathname === "/" || pathname.startsWith("/m/") || pathname === "/mailboxes";
-  const items = [
-    ...mainNav.filter((n) => n.phone),
-    { to: "/settings", key: "nav.more" as MessageKey, icon: MoreHorizontal, end: false },
-  ];
+  const navigate = useNavigate();
+  const scopeRaw = useScopeRaw();
+  const scope = useScope();
+  const layout = useNavLayout();
+  const pickScope = usePickScope();
+  const accounts = (useOverview().data?.accounts ?? []).filter((a) => a.enabled);
+  const accountTab = layout.tabs.some((e) => e.kind === "account" && e.account.id === scope);
+  const cls = (active: boolean) =>
+    cn("flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 py-1 text-[10.5px] font-semibold transition", active ? "text-accent" : "text-subtle active:text-fg");
+  const tabs = layout.tabs.map((e) => {
+    if (e.kind === "page") {
+      const { to, label: key, icon: Icon, end } = e.page;
+      return (
+        <NavLink
+          key={e.key}
+          to={to}
+          end={end}
+          // Sections are tabs, not steps: switching doesn't add a history entry, so "back" (and the
+          // iOS edge swipe) never jumps between them – on the mail list the edge swipe opens the mailboxes.
+          replace
+          onClick={to === "/" ? (ev) => { ev.preventDefault(); navigate(scopePath(scopeRaw), { replace: true }); } : undefined}
+          className={({ isActive }) => cls(to === "/" ? inMail && !accountTab : isActive)}
+        >
+          {({ isActive }) => {
+            const on = to === "/" ? inMail && !accountTab : isActive;
+            return (
+              <>
+                <span className="press inline-flex">
+                  <Icon key={String(on)} className={cn("size-[24px]", on && "animate-pop")} strokeWidth={2} />
+                </span>
+                <span className="max-w-full truncate px-0.5">{t(key)}</span>
+              </>
+            );
+          }}
+        </NavLink>
+      );
+    }
+    if (e.kind !== "account") return null;
+    const a = e.account;
+    const on = inMail && scope === a.id;
+    return (
+      <button key={e.key} onClick={() => pickScope(a.id)} className={cls(on)} aria-current={on ? "true" : undefined}>
+        <span className="press inline-flex size-[24px] items-center justify-center">
+          <AccountMark key={String(on)} a={a} all={accounts} className={cn("size-[22px]", on ? "animate-pop ring-2 ring-accent ring-offset-1 ring-offset-bg" : "opacity-80")} />
+        </span>
+        <span className="max-w-full truncate px-0.5">{accountName(a, accounts)}</span>
+      </button>
+    );
+  });
   return (
     <nav id="tabbar" className="fixed inset-x-0 bottom-0 z-30 border-t border-line glass pb-[max(0.35rem,env(safe-area-inset-bottom))] md:hidden">
       {/* Docked to the bottom edge like a native iOS tab bar. */}
       <div className="mx-auto flex max-w-lg items-stretch justify-between px-2 pt-1.5">
-        {items.map(({ to, key, icon: Icon, end }) => (
-          <NavLink
-            key={to}
-            to={to}
-            end={end}
-            // Sections are tabs, not steps: switching doesn't add a history entry, so "back" (and the
-            // iOS edge swipe) never jumps between them – on the mail list the edge swipe opens the mailboxes.
-            replace
-            className={({ isActive }) =>
-              cn(
-                "flex flex-1 flex-col items-center justify-center gap-0.5 py-1 text-[10.5px] font-semibold transition",
-                isActive || (to === "/" && inMail) ? "text-accent" : "text-subtle active:text-fg",
-              )
-            }
-          >
-            {({ isActive }) => (
-              <>
-                <span className="press inline-flex">
-                  <Icon key={String(isActive || (to === "/" && inMail))} className={cn("size-[24px]", (isActive || (to === "/" && inMail)) && "animate-pop")} strokeWidth={2} />
-                </span>
-                {t(key)}
-              </>
-            )}
-          </NavLink>
-        ))}
+        {tabs}
+        <NavLink to="/settings" replace className={({ isActive }) => cls(isActive)}>
+          {({ isActive }) => (
+            <>
+              <span className="press inline-flex">
+                <MoreHorizontal key={String(isActive)} className={cn("size-[24px]", isActive && "animate-pop")} strokeWidth={2} />
+              </span>
+              {t("nav.more")}
+            </>
+          )}
+        </NavLink>
       </div>
     </nav>
   );
@@ -358,7 +478,10 @@ export function Shell() {
     return () => navigator.serviceWorker?.removeEventListener("message", on);
   }, [navigate]);
   // The app icon shows the number of unread mails (where supported).
-  const unread = useOverview().data?.counts.inbox;
+  const overviewShell = useOverview();
+  useResolveScope(overviewShell.data?.accounts);
+  // The app icon counts every mailbox, whichever one is picked.
+  const unread = overviewShell.data ? Object.values(overviewShell.data.unreadByAccount ?? {}).reduce((a, b) => a + b, 0) : undefined;
   useEffect(() => {
     const n = navigator as Navigator & { setAppBadge?: (n: number) => Promise<void>; clearAppBadge?: () => Promise<void> };
     if (unread === undefined) return;

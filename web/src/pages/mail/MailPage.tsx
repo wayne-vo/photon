@@ -8,7 +8,7 @@ import { useAiReady } from "@/lib/ai";
 import { TriageDialog } from "@/components/ai/TriageDialog";
 import { api } from "@/lib/api";
 import { errorMessage, useT, type MessageKey } from "@/lib/i18n";
-import { isLeaving, boxPath, DRAG_MIME, invalidateMail, type DragMails, type MessageBody, useAccounts, useMessageList, useOverview, type MessageSummary } from "@/lib/mail";
+import { isLeaving, boxPath, DRAG_MIME, invalidateMail, type DragMails, type MessageBody, useAccounts, useMessageList, useOverview, type MessageSummary, accountName, lastBox, rememberBox, setScope, useScope, useScopeRaw } from "@/lib/mail";
 import { openCompose, draftFrom, forwardFrom, replyFrom } from "@/lib/compose";
 import { usePref } from "@/lib/prefs";
 import { dropQueued, useOfflineQueue } from "@/lib/offlineOutbox";
@@ -205,10 +205,19 @@ function ListPane({ box, activeId, onOpen, onMenu, menuLabel }: { box: string; a
   // Rows glide into place when mails leave or arrive (not when switching mailbox or search).
   const listRef = useRef<HTMLDivElement>(null);
   useFlipList(listRef, box === "outbox" ? [] : messages.map((m) => m.id), `${box}|${query}|${category}|${onlyUnread}|${threads}`);
-  const multiAccount = (overview.data?.accounts.length ?? 0) > 1;
+  const scope = useScope();
+  const scoped = scope ? overview.data?.accounts.find((a) => a.id === scope) : undefined;
+  const multiAccount = !scoped && (overview.data?.accounts.length ?? 0) > 1;
   const isFolder = box.startsWith("folder:");
   const folder = isFolder ? overview.data?.folders.find((f) => f.id === Number(box.split(":")[1])) : undefined;
-  const title = searching ? t("mail.searchResults") : folder ? folderName(folder, t) : t(BOX_TITLE[box.split(":")[0]] ?? "mail.box.allInboxes");
+  // With one mailbox picked, its inbox is titled with the mailbox's name ("iCloud") instead of "All inboxes".
+  const title = searching
+    ? t("mail.searchResults")
+    : folder
+      ? folderName(folder, t)
+      : box === "inbox" && scoped
+        ? accountName(scoped, overview.data?.accounts)
+        : t(BOX_TITLE[box.split(":")[0]] ?? "mail.box.allInboxes");
   const showCats = categories && (box === "inbox" || folder?.role === "inbox") && !searching;
   const lastPage = list.data?.pages.at(-1);
   const canOlder = isFolder && !list.hasNextPage && lastPage && !lastPage.complete;
@@ -557,6 +566,46 @@ export function MailPage() {
   const [newFolder, setNewFolder] = useState<number | null>(null);
   const act = useActionWithUndo();
 
+  // The picked mailbox (sidebar): reopen its last list once per app start, remember each list opened,
+  // and follow a folder of another mailbox (link, notification) by switching to that mailbox.
+  const scopeRaw = useScopeRaw();
+  const scope = useScope();
+  const overviewData = useOverview().data;
+  const restoring = useRef(false);
+  useEffect(() => {
+    if (scopeRaw === null || pathname !== "/") return;
+    try {
+      if (sessionStorage.getItem("photon.mail.restored")) return;
+      sessionStorage.setItem("photon.mail.restored", "1");
+    } catch {
+      return;
+    }
+    const last = lastBox(scopeRaw);
+    if (last !== "inbox") {
+      restoring.current = true;
+      navigate(boxPath(last), { replace: true });
+    }
+  }, [scopeRaw, pathname, navigate]);
+  useEffect(() => {
+    if (restoring.current) {
+      if (pathname !== "/") restoring.current = false;
+      return;
+    }
+    if (!boxes && scopeRaw !== null) {
+      try {
+        sessionStorage.setItem("photon.mail.restored", "1");
+      } catch {
+        /* ignore */
+      }
+      rememberBox(scopeRaw, box);
+    }
+  }, [box, boxes, scopeRaw, pathname]);
+  useEffect(() => {
+    if (!box.startsWith("folder:") || !scope) return;
+    const f = overviewData?.folders.find((x) => x.id === Number(box.split(":")[1]));
+    if (f && f.accountId !== scope) setScope(f.accountId);
+  }, [box, scope, overviewData]);
+
   // Stepping between mails replaces the history entry: "back" leads to the list, not through every mail.
   const open = useCallback(
     (mid: number, replace = false) => navigate(boxPath(box, mid), { replace, state: { fromList: replace ? fromList : id == null } }),
@@ -703,7 +752,7 @@ export function MailPage() {
     if (!id) return back();
     // Opened directly (link, reload on the phone): ask the server for the list once.
     const cur = id;
-    void api<{ messages: MessageSummary[] }>(`/mail/list?box=${encodeURIComponent(box)}&area=all`)
+    void api<{ messages: MessageSummary[] }>(`/mail/list?box=${encodeURIComponent(box)}&area=all${scope && !box.startsWith("folder:") ? `&account=${scope}` : ""}`)
       .then((r) => {
         const l = r.messages.filter((m) => m.role !== "drafts" && (m.id === cur || !isLeaving(m.id)));
         const i = l.findIndex((m) => m.id === cur);
