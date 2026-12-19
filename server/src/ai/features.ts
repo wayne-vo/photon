@@ -539,7 +539,7 @@ const ACTIONS = ["archive", "delete", "seen", "unseen", "flag", "unflag", "move"
 
 /** Checks a propose_actions call and turns selectors into mail ids. */
 function cleanProposal(userId: string, acts: Record<string, unknown>[]) {
-  const out: { action: string; ids: number[]; folderId?: number; folder?: string; newFolder?: string; accountId?: number; name?: string; count?: number }[] = [];
+  const out: { action: string; ids: number[]; mids?: string[]; folderId?: number; folder?: string; newFolder?: string; accountId?: number; name?: string; count?: number }[] = [];
   const own = (id: number) =>
     one<{ id: number; path: string; role: string; account_id: number }>("SELECT f.id, f.path, f.role, f.account_id FROM folders f JOIN accounts a ON a.id = f.account_id WHERE f.id = ? AND a.user_id = ?", id, userId);
   const ownAccount = (id: number) => one<{ id: number }>("SELECT id FROM accounts WHERE id = ? AND user_id = ?", id, userId);
@@ -571,6 +571,9 @@ function cleanProposal(userId: string, acts: Record<string, unknown>[]) {
       continue;
     }
     const list = [...ids].slice(0, 2000);
+    // Message-IDs go with the ids: an earlier proposal may move these mails (new ids) before this one is applied.
+    const midOf = new Map(all<{ id: number; msgid: string }>(`SELECT id, msgid FROM messages WHERE id IN (${list.map(() => "?").join(",")})`, ...list).map((r) => [r.id, r.msgid]));
+    const mids = list.map((id) => midOf.get(id) ?? "");
     if (action === "move") {
       if (x.newFolder) {
         const name = String(x.newFolder).replace(/[/\\*%]/g, "").trim().slice(0, 80);
@@ -582,12 +585,12 @@ function cleanProposal(userId: string, acts: Record<string, unknown>[]) {
         if (!out.some((o) => o.action === "create_folder" && o.accountId === acc && o.name === name)) {
           const exists = one<{ id: number; path: string }>("SELECT id, path FROM folders WHERE account_id = ? AND path = ?", acc, name);
           if (exists) {
-            out.push({ action, ids: list, folderId: exists.id, folder: exists.path });
+            out.push({ action, ids: list, mids, folderId: exists.id, folder: exists.path });
             continue;
           }
           out.push({ action: "create_folder", ids: [], accountId: acc, name });
         }
-        out.push({ action, ids: list, newFolder: name, accountId: acc, folder: name });
+        out.push({ action, ids: list, mids, newFolder: name, accountId: acc, folder: name });
         continue;
       }
       const f = own(Number(x.folderId));
@@ -595,10 +598,10 @@ function cleanProposal(userId: string, acts: Record<string, unknown>[]) {
         problems.push(`move: folder ${x.folderId} not found`);
         continue;
       }
-      out.push({ action, ids: list, folderId: f.id, folder: f.path });
+      out.push({ action, ids: list, mids, folderId: f.id, folder: f.path });
       continue;
     }
-    out.push({ action, ids: list });
+    out.push({ action, ids: list, mids });
   }
   // Order in which the app applies it: new folders, mail changes, then folder deletions.
   const rank = (a: string) => (a === "create_folder" ? 0 : a === "delete_folder" ? 2 : 1);

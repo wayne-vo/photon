@@ -20,6 +20,9 @@ All notable changes to Photon. Versions follow [Semantic Versioning](https://sem
   time, instead of a bare "No mail"
 
 ### Fixed
+- Claude assistant: applying a proposal failed with "Not found" when an earlier proposal had already moved some of
+  its mails (moved mails get new ids). Proposals now carry each mail's Message-ID and find the mails where they are
+  now; mails that are really gone are skipped and counted instead of stopping everything
 - iPhone web app: a long press on a chat in Claude's chat list (or on a mail shown in a chat) opened the menu and
   also started selecting text
 - Claude assistant: the next message in a chat could fail with "Invalid signature in thinking block" – Claude's
