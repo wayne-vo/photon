@@ -399,7 +399,7 @@ function TabBar() {
         replace
         onClick={isMail ? (ev) => { ev.preventDefault(); navigate(scopePath(scopeRaw), { replace: true }); } : undefined}
         className={({ isActive }) => cls(isMail ? inMail : isActive)}
-        {...(isMail && layout.boxes.length > 1 ? contextMenu(mailMenu) : {})}
+        {...(isMail && layout.boxes.length > 1 ? contextMenu(mailMenu, { above: "#tabbar" }) : {})}
       >
         {({ isActive }) => {
           const on = isMail ? inMail : isActive;
