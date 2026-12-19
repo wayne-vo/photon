@@ -12,8 +12,14 @@
   "dependencies": {
     "@simplewebauthn/browser": "^13.3.0",
     "@tanstack/react-query": "^5.108.7",
+    "fflate": "^0.8.4",
+    "highlight.js": "^11.13.0",
+    "libheif-js": "^1.23.7",
     "lucide-react": "^1.91.0",
+    "mammoth": "^1.13.1",
+    "marked": "^18.4.2",
     "pdfjs-dist": "^6.5.438",
+    "postal-mime": "^4.2.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-router": "^7.18.7"
