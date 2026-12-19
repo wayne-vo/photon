@@ -516,12 +516,12 @@ function ComposerWindow({ initial }: { initial: ComposeState }) {
   const title = s.kind === "reply" ? t("mail.reply") : s.kind === "forward" ? t("mail.forward") : t("mail.newMail");
 
   return createPortal(
-    <div role="dialog" aria-modal="true" aria-label={title} className="fixed inset-0 z-[75] flex items-end justify-center md:items-center md:p-6" onKeyDown={onKey}>
+    <div role="dialog" aria-modal="true" aria-label={title} className="kb-fit fixed inset-0 z-[75] flex items-end justify-center md:items-center md:p-6" onKeyDown={onKey}>
       <div className="absolute inset-0 bg-black/35 backdrop-blur-[2px] animate-backdrop-in max-md:hidden" onClick={() => void close(true)} />
       <div
         className={cn(
           "relative flex w-full flex-col overflow-hidden border border-line bg-surface shadow-float animate-sheet",
-          "h-[100dvh] pt-[env(safe-area-inset-top)] md:h-[min(86vh,820px)] md:rounded-[28px] md:pt-0",
+          "kb-fill h-[100dvh] pt-[env(safe-area-inset-top)] md:h-[min(86vh,820px)] md:rounded-[28px] md:pt-0",
           big ? "md:h-[94vh] md:max-w-[1200px]" : "md:max-w-[780px]",
         )}
         onDragOver={(e) => e.preventDefault()}

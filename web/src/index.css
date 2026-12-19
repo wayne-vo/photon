@@ -520,6 +520,36 @@ html.pane-page body {
   }
 }
 
+/* Keyboard open (lib/keyboard.ts): the window stays pinned, the mail view ends at the keyboard and the tab bar
+   (which iOS would leave behind the keyboard) steps aside. */
+html.kb-open .mail-root {
+  height: calc(var(--vvh) - max(env(safe-area-inset-top), 0px));
+}
+@supports (-webkit-touch-callout: none) {
+  html.kb-open .mail-root {
+    height: calc(var(--vvh) - var(--top-strip));
+  }
+}
+html.kb-open #tabbar {
+  display: none;
+}
+/* Full-screen sheets on phones (composer, dialogs): end at the keyboard, so their bottom toolbar sits right
+   above it instead of underneath. */
+@media (max-width: 46.24rem) {
+  html.kb-open .kb-fit {
+    bottom: auto;
+    height: var(--vvh);
+  }
+  html.kb-open .kb-fit > .kb-fill {
+    height: 100%;
+  }
+  /* Dialog sheets taller than the space left scroll inside. */
+  html.kb-open .kb-fit > :last-child:not(.kb-fill) {
+    max-height: 100%;
+    overflow-y: auto;
+  }
+}
+
 /* The editor in the composer */
 .compose-editor blockquote {
   margin: 0.4em 0 0.4em 0.2em;

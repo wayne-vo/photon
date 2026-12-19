@@ -6,9 +6,11 @@ import { App } from "./App";
 import { reloadForNewVersion } from "@/components/ErrorBoundary";
 import { handleComposeHash, handleLinkClicks } from "@/lib/links";
 import { installScrollbars } from "@/lib/scrollbars";
+import { installKeyboard } from "@/lib/keyboard";
 import "./index.css";
 
 installScrollbars();
+installKeyboard();
 
 // Vite reports chunks that vanished after an update; load the new version instead of failing.
 window.addEventListener("vite:preloadError", (e) => {
