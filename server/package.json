@@ -1,7 +1,7 @@
 {
   "name": "@photon/server",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "scripts": {
     "dev": "PHOTON_SECRET=dev-secret-dev-secret-dev-secret-123 DATA_DIR=../.data tsx watch src/index.ts",
