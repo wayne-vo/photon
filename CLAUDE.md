@@ -36,6 +36,13 @@ Intersphere (wayne-vo/intersphere); the mail ideas come from Stephan Baartz's "P
     Rules: condition field `ai` = plain-language condition, decided by the fast model before the rules run.
     Claude never changes mail by itself: triage and the assistant only *propose*; the app applies after confirmation.
     `PHOTON_ANTHROPIC_URL` points the client elsewhere (tests with a mock).
+    Assistant chats (`ai/chats.ts`, table `ai_chats`): a turn runs on the server, independent of the browser. `items` = what
+    the app shows, `api` = the conversation in API form incl. tool calls (compacted). Running turns live in memory: events
+    are applied to the items (`apply()`; the client has the same reducer in `lib/chats.ts`) and replayed to anyone who
+    subscribes (`GET /ai/chats/:id/events?from=<seq>`, heartbeat `ping` every 5 s). A restart marks running chats
+    `interrupted`. Tool calls emit `step` events (run/ok/fail) for the progress list. Streams count as broken after 90 s
+    without data; busy/unreachable API is retried twice; `max_tokens` drops the unfinished call and asks Claude to go on
+    smaller. Proposals can create/delete folders and select mails with `match` (resolved server-side, ≤ 2000).
   - Every query is scoped to the signed-in user (accounts.user_id). Senders: `identities` per mailbox (the mailbox address itself + aliases, one default). Areas (`private`/`work`) still exist in the database and API, but the switch was removed from the app on the owner's wish – the client always asks for `all`.
   - Avatars live in their own table (`avatars`), `users.avatar_version` busts caches; `/api/avatars/:id?v=`.
 - `web/` – React 19 + Vite + Tailwind 4 + TanStack Query + react-router 7.
@@ -50,7 +57,7 @@ Intersphere (wayne-vo/intersphere); the mail ideas come from Stephan Baartz's "P
   - Picked mailbox: the app sidebar lists the mailboxes (and "Alle Postfächer"); the mail area then shows only the picked one (`useScope()` in `lib/mail.ts`, localStorage `photon.mail.account`; lists, counters and "mark all read" get `account=<id>`, folders are per mailbox anyway). The last list per mailbox is remembered (`photon.mail.last2`) and reopened by "Mail", the mailbox entry and on app start. Phones pick through chips on top of `/mailboxes`.
   - Sidebar layout: `lib/navLayout.ts` – pages, mailboxes and "all" in one user-ordered list (pref `nav.layout` {order, hidden}, same on every device; new mailboxes slot in at their default spot). Pages and mailboxes are ordered among their own kind: the mailboxes hang under "Mail", which is a folding group in the sidebar (click folds; localStorage `photon.nav.mailOpen`; folded it shows the total unread). The phone tab bar shows the first four visible pages, the rest go under "Mehr"; its mail tab shows the picked mailbox (symbol + name), long press switches. Edited in Settings → Seitenleiste (`pages/settings/Navigation.tsx`: drag, arrows, hide) and via right click on any sidebar entry.
   - Scrollbars are hidden until used (`lib/scrollbars.ts` + `.sb-show` in index.css): visible while scrolling and when the pointer is at the edge. Don't add per-element scrollbar styles.
-  - Claude in the UI: `lib/ai.ts`, `components/ai/*` (summary card, composer bar, tidy-up dialog), `pages/claude` (assistant),
+  - Claude in the UI: `lib/ai.ts`, `components/ai/*` (summary card, composer bar, tidy-up dialog), `pages/claude` (assistant, `/claude/:id`; chat list beside it, history sheet on phones; `lib/chats.ts` keeps following a running chat across pages and fires `photon:chat-done` for the toast in Shell),
     `pages/settings/Claude.tsx`. New features: think about what Claude could add, and give it a right-click entry where it fits.
   - Layers: `Modal` z-78 sits above the composer (z-75) – dialogs opened from the composer (pickers, confirms) must stay visible; toasts z-80, menus z-90.
   - Files in an installed iPhone/iPad app: never link to a file (iOS' preview has no way back). Attachments and "mail as PDF" open in Photon's viewer (`lib/viewer.ts` → `components/mail/AttachmentViewer.tsx`: PdfView/image/text, "Done", share sheet with the file preloaded, Nextcloud, Paperless); elsewhere `download()` from `lib/download.ts`.

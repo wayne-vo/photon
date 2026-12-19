@@ -6,12 +6,22 @@ All notable changes to Photon. Versions follow [Semantic Versioning](https://sem
 ## Unreleased
 
 ### Changed
+- Claude assistant: chats run on the server – leave the page, lock the phone or reload, Claude keeps working and the
+  chat picks up where it is. Old chats are listed beside the chat (phone: history button), with rename and delete on
+  right click; a note appears when a chat finishes while you are elsewhere
+- Claude assistant: live progress – every step (searching, reading, counting folders, preparing changes) shows up as it
+  happens, with a running timer and a warning when Anthropic has not answered for a while
+- Claude can now reorganise mailboxes: folder overview with sizes and main senders, proposals that create or delete
+  folders and pick mails by sender/subject/folder/date (up to 2000 per step) – still only after you confirm
+- With one mailbox picked, the folder column no longer repeats the mailbox name as a heading
 - iPhone: the mailbox switcher (long press on the mail tab) opens as a bubble above the tab bar with a tail pointing at
   the tab, so the thumb no longer covers it
 - An empty mail list shows one of 30 quotes about calm (Seneca, Laozi, Goethe, Thoreau, …), picked at random each
   time, instead of a bare "No mail"
 
 ### Fixed
+- Claude assistant could stop silently after "I'll look at your folders first": long answers were cut off and the turn
+  ended without a word, and Claude forgot its own tool work between messages
 - Computer/iPad: picking another mailbox in the sidebar while a folder was open jumped straight back to the old
   mailbox, and that mailbox could stay unreachable from the sidebar
 
