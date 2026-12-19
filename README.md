@@ -13,7 +13,7 @@ All your mailboxes in one place: three columns on the computer and iPad, an app 
 [![Image](https://img.shields.io/badge/ghcr.io-wayne--vo%2Fphoton-0ea5e9?logo=docker&logoColor=white)](https://github.com/wayne-vo/photon/pkgs/container/photon)
 [![License: MIT](https://img.shields.io/badge/license-MIT-64748b)](LICENSE)
 
-<img src="docs/screenshots/desktop-light.jpg" alt="Photon on the desktop: mailboxes, unified inbox and a mail with Claude's summary" />
+<img src="docs/screenshots/desktop-light.jpg" alt="Photon on the desktop: mailboxes in the sidebar, the iCloud inbox and a mail with Claude's summary" />
 
 </div>
 
@@ -21,7 +21,8 @@ All your mailboxes in one place: three columns on the computer and iPad, an app 
 
 ## Why Photon?
 
-- **One app for every mailbox.** iCloud (with aliases and custom domains), Gmail, Outlook / Microsoft 365, any IMAP/SMTP account – and throwaway addresses.
+- **One app for every mailbox.** iCloud (with aliases and custom domains), Gmail, Outlook / Microsoft 365, any IMAP/SMTP account – and throwaway addresses. Each mailbox opens on its own from the sidebar, or all together.
+- **Arranged your way.** Reorder and hide everything in the sidebar, give each mailbox its symbol – the iPhone's tab bar follows.
 - **Yours.** One Docker container on your own server. Mails stay with your providers; Photon only caches what you read.
 - **For several people.** Every user signs in with their own password, two-factor code or passkey (Face ID / Touch ID) and only sees their own mailboxes.
 - **Feels like an app.** Install it on the iPhone or iPad home screen: swipe gestures, push notifications, offline writing, dark mode.
@@ -32,20 +33,37 @@ All your mailboxes in one place: three columns on the computer and iPad, an app 
 <table>
   <tr>
     <td width="68%"><img src="docs/screenshots/desktop-dark.jpg" alt="Dark mode with an invoice and its PDF attachment" /></td>
-    <td width="32%"><img src="docs/screenshots/phone-list.jpg" alt="Inbox on the iPhone" /></td>
+    <td width="32%"><img src="docs/screenshots/phone-list.jpg" alt="The iCloud inbox on the iPhone – the mail tab shows the picked mailbox" /></td>
   </tr>
   <tr>
     <td><img src="docs/screenshots/claude-paperless.jpg" alt="Claude proposes PDFs to file in Paperless-ngx" /></td>
     <td><img src="docs/screenshots/phone-reader.jpg" alt="Reading a mail on the iPhone" /></td>
   </tr>
+  <tr>
+    <td><img src="docs/screenshots/sidebar-settings.jpg" alt="Settings → Sidebar: reorder and hide sections and mailboxes" /></td>
+    <td><img src="docs/screenshots/phone-mailboxes.jpg" alt="Switching mailboxes on the iPhone" /></td>
+  </tr>
 </table>
+
+<details>
+<summary>More screenshots</summary>
+
+<table>
+  <tr>
+    <td width="68%"><img src="docs/screenshots/icon-picker.jpg" alt="Picking a symbol for a mailbox" /></td>
+    <td width="32%"><img src="docs/screenshots/phone-list-dark.jpg" alt="Inbox on the iPhone in dark mode" /></td>
+  </tr>
+</table>
+
+</details>
 
 ## Features
 
 <details open>
 <summary><b>Mail</b></summary>
 
-- Unified inbox, conversations, smart mailboxes (today, unread, VIP, flagged, later, invoices, attachments, newsletters) and categories
+- Every mailbox on its own in the sidebar (with its folders and counters) – or all of them together; Photon remembers which one and which folder you had open
+- Conversations, smart mailboxes (today, unread, VIP, flagged, later, invoices, attachments, newsletters) and categories
 - New mail within seconds (IMAP IDLE) and web push – also on the iPhone home screen
 - Type an address, Photon finds the servers (known providers, MX records of your own domain, Thunderbird directory); Microsoft sign-in without storing a password
 - Several sender addresses per mailbox with a default; replies go out from the address the mail was sent to
@@ -53,6 +71,7 @@ All your mailboxes in one place: three columns on the computer and iPad, an app 
 - Reading: tracking pixels removed, remote images through Photon, light mails darkened in dark mode, phishing hints, one-tap unsubscribe
 - Organising: swipe gestures (configurable), archive, move, snooze, VIP, block, mute – everything with undo; server-side rules; drag & drop; keyboard shortcuts
 - Right click (or long press) everywhere
+- A sidebar you arrange yourself: order and hide sections and mailboxes, a symbol per mailbox (Apple, Google, Microsoft, Yahoo or one of many more); on the iPhone the first four sections become the tabs, and long-pressing the mail tab switches mailbox
 
 </details>
 

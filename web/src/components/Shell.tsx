@@ -231,7 +231,7 @@ function Sidebar() {
   return (
     <aside
       className={cn(
-        "fixed inset-y-0 left-0 z-30 hidden w-[76px] flex-col border-r border-side-line bg-side pt-top text-white transition-[width] duration-200 md:flex",
+        "fixed inset-y-0 left-0 z-30 hidden w-[76px] flex-col border-r border-side-line bg-side pt-top text-white transition-[width] duration-200 select-none [-webkit-touch-callout:none] [-webkit-user-select:none] md:flex",
         wide && "lg:w-[248px]",
       )}
     >
@@ -420,7 +420,7 @@ function TabBar() {
     );
   });
   return (
-    <nav id="tabbar" className="fixed inset-x-0 bottom-0 z-30 border-t border-line glass pb-[max(0.35rem,env(safe-area-inset-bottom))] md:hidden">
+    <nav id="tabbar" className="fixed inset-x-0 bottom-0 z-30 border-t border-line glass pb-[max(0.35rem,env(safe-area-inset-bottom))] select-none [-webkit-touch-callout:none] [-webkit-user-select:none] md:hidden">
       {/* Docked to the bottom edge like a native iOS tab bar. */}
       <div className="mx-auto flex max-w-lg items-stretch justify-between px-2 pt-1.5">
         {tabs}

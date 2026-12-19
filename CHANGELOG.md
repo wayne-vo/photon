@@ -3,12 +3,6 @@
 All notable changes to Photon. Versions follow [Semantic Versioning](https://semver.org); images are published as
 `ghcr.io/wayne-vo/photon:<version>`.
 
-## [Unreleased]
-
-### Added
-- Mailboxes in the app sidebar: each opens on its own (only its folders, lists and counters); "All mailboxes" stays as an option. The picked mailbox and the last list in each are remembered.
-- Customisable sidebar (Settings → Sidebar or right click): reorder, hide and show pages and mailboxes; the phone's tab bar follows the order.
-
 ## [0.1.0] – 2026-12-19
 
 The first release.
@@ -16,10 +10,15 @@ The first release.
 ### Mail
 - Several users, each with several mailboxes: iCloud (aliases, custom domains, default sender), Gmail, Outlook /
   Microsoft 365 (device sign-in, no password stored), any IMAP/SMTP account, disposable addresses (mail.tm)
-- Unified inbox, conversations, smart mailboxes and categories, full-text search, newsletter corner
+- Each mailbox opens on its own from the sidebar (only its folders, lists and counters), or all together; the picked
+  mailbox and the last folder in each are remembered
+- Conversations, smart mailboxes and categories, full-text search, newsletter corner
 - New mail within seconds (IMAP IDLE), web push incl. iPhone home screen, VIP/quiet hours
 - Writing with signatures per address, templates, undo send, send later, follow-ups, offline outbox
 - Rules on the server, drag & drop, configurable swipe gestures, undo for everything, right-click menus everywhere
+- Customisable sidebar (Settings → Sidebar or right click): reorder and hide sections and mailboxes; mailboxes fold
+  under "Mail" and get a symbol in the app's line style (from the provider, or picked by hand); the iPhone tab bar
+  follows the order and its mail tab shows the picked mailbox – long press switches
 - Phishing hints (with "trust this sender / domain" to silence them), tracking pixels removed, images through Photon,
   sender pictures and sender card
 
