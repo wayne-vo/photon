@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router";
 import { useQuery } from "@tanstack/react-query";
+import { openExternal } from "@/lib/links";
 import { Check, FileText, Mail, Search, Settings, Sparkles } from "lucide-react";
 import { api } from "@/lib/api";
 import { errorMessage, useT } from "@/lib/i18n";
@@ -55,7 +56,7 @@ function follow(t: ReturnType<typeof useT>["t"], tasks: { name: string; task: st
       toast({ text: t("paperless.failed", { name: failed[0].name, reason: f.message }), tone: "danger", ms: 9000 });
     } else if (done.length) {
       const url = done.length === 1 ? done[0].url : null;
-      toast({ text: t("paperless.done", { n: done.length }), action: url ? { label: t("paperless.open"), run: () => void window.open(url, "_blank", "noopener") } : undefined, ms: 8000 });
+      toast({ text: t("paperless.done", { n: done.length }), action: url ? { label: t("paperless.open"), run: () => openExternal(url) } : undefined, ms: 8000 });
     } else toast({ text: t("paperless.stillWorking") });
   });
 }

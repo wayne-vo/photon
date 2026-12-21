@@ -4,6 +4,11 @@
  * iOS ignores the default browser for web apps on the Home Screen: target=_blank links open in an
  * in-app Safari sheet. Other browsers register their own URL schemes, so on iPhone/iPad Photon can
  * hand a link straight to Brave, Chrome, Firefox or the real Safari app instead.
+ *
+ * A Safari web app on the Mac ("Add to Dock") sends links outside its scope to the system's default
+ * browser, but window.open() opens another web-app window instead. There only Safari, Chrome and Edge
+ * register a URL scheme that carries a link (Brave and Firefox register none), so the Mac offers those
+ * three and otherwise leaves the link to the default browser.
  * The choice is stored per device (localStorage): the iPhone may want Brave while the Mac keeps its default.
  */
 import { useSyncExternalStore } from "react";
@@ -22,10 +27,23 @@ export function isIOS() {
   return /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 }
 
+/** A Mac (not an iPad posing as one). */
+export function isMac() {
+  if (typeof navigator === "undefined") return false;
+  return /Macintosh|Mac OS X/.test(navigator.userAgent) && !isIOS();
+}
+
+/** The browsers this device can hand a link to; empty where Photon has nothing to choose. */
+export function linkBrowsers(): LinkBrowser[] {
+  if (isIOS()) return LINK_BROWSERS;
+  if (isMac()) return ["app", "safari", "chrome", "edge"];
+  return [];
+}
+
 export function getLinkBrowser(): LinkBrowser {
   try {
     const v = localStorage.getItem(KEY) as LinkBrowser | null;
-    return v && LINK_BROWSERS.includes(v) ? v : "app";
+    return v && linkBrowsers().includes(v) ? v : "app";
   } catch {
     return "app";
   }
@@ -55,7 +73,9 @@ export function useLinkBrowser(): [LinkBrowser, (v: LinkBrowser) => void] {
 
 /** The URL that opens `url` in the chosen browser, or null when Photon should open it as usual. */
 export function browserUrl(url: string, browser: LinkBrowser = getLinkBrowser()): string | null {
-  if (browser === "app" || !isIOS()) return null;
+  if (browser === "app") return null;
+  const ios = isIOS();
+  if (!ios && !isMac()) return null;
   let u: URL;
   try {
     u = new URL(url, location.href);
@@ -68,6 +88,18 @@ export function browserUrl(url: string, browser: LinkBrowser = getLinkBrowser())
   const href = u.href;
   const rest = href.replace(/^https?:\/\//i, "");
   const secure = u.protocol === "https:";
+  if (!ios) {
+    // macOS: Chrome strips "google-chrome://" and opens the rest, Edge takes "microsoft-edge:<url>".
+    switch (browser) {
+      case "safari":
+        return `${secure ? "x-safari-https" : "x-safari-http"}://${rest}`;
+      case "chrome":
+        return `google-chrome://${href}`;
+      case "edge":
+        return `microsoft-edge:${href}`;
+    }
+    return null;
+  }
   switch (browser) {
     case "brave":
       return `brave://open-url?url=${encodeURIComponent(href)}`;
@@ -83,11 +115,23 @@ export function browserUrl(url: string, browser: LinkBrowser = getLinkBrowser())
   return null;
 }
 
-/** Opens an outside link: in the chosen browser on iOS, otherwise in a new tab/sheet. */
+/**
+ * Opens an outside link: in the chosen browser, otherwise in a new tab/sheet. A clicked link instead of
+ * window.open(): a Mac web app then hands it to the default browser rather than opening a web-app window.
+ */
 export function openExternal(url: string) {
   const target = browserUrl(url);
-  if (target) location.href = target;
-  else window.open(url, "_blank", "noopener");
+  if (target) {
+    location.href = target;
+    return;
+  }
+  const a = document.createElement("a");
+  a.href = url;
+  a.target = "_blank";
+  a.rel = "noopener noreferrer";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
 }
 
 /**
