@@ -16,6 +16,9 @@ All notable changes to Photon. Versions follow [Semantic Versioning](https://sem
   Brave and Firefox register no link scheme on macOS; they get links when they are the default browser.
 
 ### Fixed
+- iPhone: swiping in from the left edge of the mail list no longer ends in "Something went wrong" – it opens the
+  mailboxes, and it does so however the list was reached (back from a mail, from a notification, a folder picked in the
+  mailboxes). A mail opened from a notification at app start goes back to its list with the same swipe.
 - Mac web app ("Add to Dock"): links opened from Photon's buttons (unsubscribe pages, Paperless, …) no longer open
   another web-app window but go to the browser.
 - Dark mode: no more black band and blue gradient at the top – the page background is one flat colour.

@@ -7,10 +7,13 @@ import { reloadForNewVersion } from "@/components/ErrorBoundary";
 import { handleComposeHash, handleLinkClicks } from "@/lib/links";
 import { installScrollbars } from "@/lib/scrollbars";
 import { installKeyboard } from "@/lib/keyboard";
+import { installHistoryRoot } from "@/lib/historyRoot";
 import "./index.css";
 
 installScrollbars();
 installKeyboard();
+// Before the router: its popstate listener must come second (see lib/historyRoot.ts).
+installHistoryRoot();
 
 // Vite reports chunks that vanished after an update; load the new version instead of failing.
 window.addEventListener("vite:preloadError", (e) => {
