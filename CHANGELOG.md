@@ -12,8 +12,12 @@ All notable changes to Photon. Versions follow [Semantic Versioning](https://sem
   Photon's login (OAuth with dynamic registration and PKCE); per connection you choose the permissions, and you can
   change or disconnect it any time. Access keys for clients with a fixed header. Every call is logged. Deleting for
   good is never possible from outside; sent mail waits 30 seconds in the outbox.
+- Mac: "Open links in" (Settings → Mail) now appears on the Mac too – default browser, Safari, Chrome or Edge.
+  Brave and Firefox register no link scheme on macOS; they get links when they are the default browser.
 
 ### Fixed
+- Mac web app ("Add to Dock"): links opened from Photon's buttons (unsubscribe pages, Paperless, …) no longer open
+  another web-app window but go to the browser.
 - Dark mode: no more black band and blue gradient at the top – the page background is one flat colour.
 - iPad and other touch screens: mails can be dragged onto folders with a finger – long press until the mail lifts,
   then drag it onto a folder (selected mails move together). Letting go without moving still opens the menu; on the
