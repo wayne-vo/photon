@@ -21,6 +21,7 @@ import { LoadMore, MessageRow, type SwipeKind } from "@/components/mail/MessageL
 import { useFlipList } from "@/lib/motion";
 import { randomQuietQuote } from "@/lib/quietQuotes";
 import { useEdgeSwipe } from "@/lib/edgeSwipe";
+import { canGoBack, makeRoot } from "@/lib/historyRoot";
 import { mailToItems, personExtras, Reader, useActionWithUndo } from "@/components/mail/Reader";
 import { NewFolderDialog } from "@/components/mail/FolderDialog";
 import { COL_DEFAULT, ColumnDivider, LIST_MIN, NAV_MAX, NAV_MIN, READER_MIN, useMailCols } from "@/components/mail/ColumnDivider";
@@ -447,7 +448,7 @@ function ListPane({ box, activeId, onOpen, onMenu, menuLabel }: { box: string; a
         )}
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto border-t border-line bg-surface pb-28 md:pb-4">
+      <div className="min-h-0 flex-1 touch-pan-y overflow-y-auto border-t border-line bg-surface pb-28 md:pb-4">
         {box === "outbox" ? (
           <Outbox />
         ) : list.isLoading ? (
@@ -695,8 +696,17 @@ export function MailPage() {
     if (fromList) navigate(-1);
     else navigate(box === "inbox" ? "/" : boxPath(box), { replace: true });
   }, [navigate, box, fromList]);
-  // Phones: swipe in from the left edge of the list → mailboxes.
-  const edge = useEdgeSwipe(!wide && !id && !boxes, () => navigate("/mailboxes"));
+  // Phones: swipe in from the left edge of the list → mailboxes, however the list was reached (tab, back from a
+  // mail, a notification, a folder picked in the mailboxes). For that the list must be the first history entry:
+  // otherwise iOS takes the swipe as "back" itself.
+  const phoneList = !wide && !id && !boxes;
+  useEffect(() => {
+    if (phoneList) makeRoot();
+  }, [phoneList, pathname]);
+  const edge = useEdgeSwipe(phoneList, () => navigate("/mailboxes"));
+  // A mail with nothing behind it (opened from a notification or a link at app start, reloaded): iOS has no "back"
+  // there, so the edge swipe leads to its list – like everywhere else, where iOS' own swipe goes back.
+  const readerEdge = useEdgeSwipe(!wide && !!id && !fromList && !canGoBack(), back);
 
   // Keyboard shortcuts (computer and iPad with keyboard).
   useEffect(() => {
@@ -769,6 +779,22 @@ export function MailPage() {
     return () => document.removeEventListener("keydown", onKey);
   }, [id, nb, open, back, act, t]);
 
+  // (Hooks stay above the early returns below: a different hook count between renders crashes the page.)
+  // Dragging mails while the folders are out of sight (iPad, narrow window, column hidden): open them
+  // beside the list for the drop, close again when the drag ends.
+  const foldersHidden = wide && !(xl && !cols.navHidden);
+  useEffect(() => {
+    if (!foldersHidden) return;
+    const start = () => window.setTimeout(() => setDrawer((d) => d || "drop"), 0);
+    const end = () => window.setTimeout(() => setDrawer((d) => (d === "drop" ? false : d)), 0);
+    window.addEventListener(MAIL_DRAG_EVENT, start);
+    document.addEventListener("dragend", end);
+    return () => {
+      window.removeEventListener(MAIL_DRAG_EVENT, start);
+      document.removeEventListener("dragend", end);
+    };
+  }, [foldersHidden]);
+
   if (!wide && boxes) {
     return (
       <div className="mail-root overflow-y-auto overscroll-contain">
@@ -814,30 +840,26 @@ export function MailPage() {
     position: nb.index >= 0 ? { index: nb.index, total: nb.total } : undefined,
   };
 
-  // Dragging mails while the folders are out of sight (iPad, narrow window, column hidden): open them
-  // beside the list for the drop, close again when the drag ends.
-  const foldersHidden = wide && !(xl && !cols.navHidden);
-  useEffect(() => {
-    if (!foldersHidden) return;
-    const start = () => window.setTimeout(() => setDrawer((d) => d || "drop"), 0);
-    const end = () => window.setTimeout(() => setDrawer((d) => (d === "drop" ? false : d)), 0);
-    window.addEventListener(MAIL_DRAG_EVENT, start);
-    document.addEventListener("dragend", end);
-    return () => {
-      window.removeEventListener(MAIL_DRAG_EVENT, start);
-      document.removeEventListener("dragend", end);
-    };
-  }, [foldersHidden]);
 
   if (!wide) {
     return (
       <div className="mail-root">
         {id ? (
-          <div key={id} className={cn("h-full", motion === "push" ? "animate-push-in" : motion === "prev" ? "animate-step-prev" : motion === "next" ? "animate-step-next" : "")}>
-            <Reader id={id} onBack={back} onDone={done} {...step} />
+          <div key="reader" ref={readerEdge.area} className="relative h-full overflow-hidden">
+            <div ref={readerEdge.panel} aria-hidden className="pointer-events-none invisible absolute inset-0 overflow-hidden" style={{ transform: "translate3d(-30%,0,0)" }}>
+              {!fromList && <ListPane box={box} activeId={id} onOpen={() => undefined} onMenu={() => undefined} />}
+            </div>
+            <div ref={readerEdge.shade} className="pointer-events-none absolute inset-0 bg-black opacity-0" />
+            <div ref={readerEdge.under} className="relative z-10 h-full">
+              <div key={id} className={cn("h-full", motion === "push" ? "animate-push-in" : motion === "prev" ? "animate-step-prev" : motion === "next" ? "animate-step-next" : "")}>
+                <Reader id={id} onBack={back} onDone={done} {...step} />
+              </div>
+              {/* The mail itself is an iframe, which keeps its touches: a thin strip at the edge (below the toolbar) starts the swipe. */}
+              {!fromList && !canGoBack() && <div aria-hidden className="absolute bottom-0 left-0 top-14 z-20 w-5 touch-none" />}
+            </div>
           </div>
         ) : (
-          <div ref={edge.area} className="relative h-full overflow-hidden">
+          <div key="list" ref={edge.area} className="relative h-full overflow-hidden">
             <div
               ref={edge.panel}
               aria-hidden
