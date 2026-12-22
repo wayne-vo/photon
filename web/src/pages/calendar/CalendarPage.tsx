@@ -1,3 +1,4 @@
+import { dateText } from "@/lib/intl";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Link, useNavigate } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
@@ -65,7 +66,7 @@ function onDay(o: Occurrence, day: number) {
 }
 
 function timeLabel(ms: number, locale: string) {
-  return new Date(ms).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" });
+  return dateText(new Date(ms), locale, { hour: "2-digit", minute: "2-digit" });
 }
 
 /** Lays out timed events of one day side by side where they overlap. */
@@ -162,9 +163,9 @@ export function CalendarPage() {
       ? (() => {
           const s = startOfWeek(cursor);
           const e = addDays(s, 6);
-          return `${new Date(s).toLocaleDateString(locale, { day: "numeric", month: "short" })} – ${new Date(e).toLocaleDateString(locale, { day: "numeric", month: "short", year: "numeric" })}`;
+          return `${dateText(new Date(s), locale, { day: "numeric", month: "short" })} – ${dateText(new Date(e), locale, { day: "numeric", month: "short", year: "numeric" })}`;
         })()
-      : new Date(cursor).toLocaleDateString(locale, { month: "long", year: "numeric" });
+      : dateText(new Date(cursor), locale, { month: "long", year: "numeric" });
 
   const newAt = (start: number, allDay = false) => setDialog({ mode: "new", start, allDay });
   const defaultStart = (day: number) => {
@@ -229,7 +230,7 @@ export function CalendarPage() {
     </button>
   );
 
-  const weekdays = Array.from({ length: 7 }, (_, i) => new Date(addDays(startOfWeek(Date.now()), i)).toLocaleDateString(locale, { weekday: wide ? "short" : "narrow" }));
+  const weekdays = Array.from({ length: 7 }, (_, i) => dateText(new Date(addDays(startOfWeek(Date.now()), i)), locale, { weekday: wide ? "short" : "narrow" }));
 
   const month = () => {
     const first = startOfMonth(cursor);
@@ -290,7 +291,7 @@ export function CalendarPage() {
   const DayList = ({ day, items }: { day: number; items: Occurrence[] }) => (
     <div className="min-h-0 flex-1 overflow-y-auto border-t border-line bg-surface pb-28">
       <div className="flex items-center justify-between px-4 pt-3 pb-1">
-        <span className="text-[13px] font-bold text-subtle">{new Date(day).toLocaleDateString(locale, { weekday: "long", day: "numeric", month: "long" })}</span>
+        <span className="text-[13px] font-bold text-subtle">{dateText(new Date(day), locale, { weekday: "long", day: "numeric", month: "long" })}</span>
         <button onClick={() => newAt(defaultStart(day))} className="rounded-lg p-1.5 text-accent"><Plus className="size-5" /></button>
       </div>
       {!items.length && <p className="px-4 py-6 text-center text-[14px] text-subtle">{t("cal.nothing")}</p>}
@@ -326,7 +327,7 @@ export function CalendarPage() {
         {withItems.map(({ d, items }) => (
           <div key={d}>
             <div className={cn("sticky top-0 z-10 border-b border-line bg-surface-2/95 px-4 py-1.5 text-[12.5px] font-bold backdrop-blur", sameDay(d, Date.now()) ? "text-accent" : "text-subtle")}>
-              {new Date(d).toLocaleDateString(locale, { weekday: "long", day: "numeric", month: "long" })}
+              {dateText(new Date(d), locale, { weekday: "long", day: "numeric", month: "long" })}
             </div>
             {items.map((o) => agendaRow(o))}
           </div>
@@ -417,7 +418,7 @@ function WeekView({ from, items, chip, onSlot, onOpen, eventMenu, dayMenu }: {
         <div />
         {days.map((d) => (
           <div key={d} className="min-w-0 border-l border-line px-1 py-1.5 text-center" {...contextMenu(() => dayMenu(d))}>
-            <div className="text-[11.5px] font-semibold text-subtle">{new Date(d).toLocaleDateString(locale, { weekday: "short" })}</div>
+            <div className="text-[11.5px] font-semibold text-subtle">{dateText(new Date(d), locale, { weekday: "short" })}</div>
             <div className={cn("mx-auto inline-flex size-7 items-center justify-center rounded-full text-[14px] font-bold", sameDay(d, now) && "bg-accent text-white")}>{new Date(d).getDate()}</div>
             <div className="mt-1 space-y-px" onDoubleClick={() => onSlot(d, true)}>
               {items.filter((o) => o.allDay && onDay(o, d)).map((o) => chip(o, true))}

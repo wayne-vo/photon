@@ -1,5 +1,6 @@
 // Text helpers: decode raw body parts, HTML → plain text, one-line previews, subject core, category guess.
 import iconv from "iconv-lite";
+import { Parser } from "htmlparser2";
 import libqp from "libqp";
 
 export function decodePart(buf: Buffer, encoding?: string, charset?: string, alreadyDecoded = false): string {
@@ -21,36 +22,45 @@ export function decodePart(buf: Buffer, encoding?: string, charset?: string, alr
   }
 }
 
-const ENTITIES: Record<string, string> = {
-  amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", auml: "ä", ouml: "ö", uuml: "ü", Auml: "Ä", Ouml: "Ö",
-  Uuml: "Ü", szlig: "ß", euro: "€", ndash: "–", mdash: "—", hellip: "…", zwnj: "", shy: "",
-};
-export function entities(s: string) {
-  return s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e: string) => {
-    if (e[0] === "#") {
-      const n = e[1] === "x" || e[1] === "X" ? parseInt(e.slice(2), 16) : +e.slice(1);
-      try {
-        return String.fromCodePoint(n);
-      } catch {
-        return "";
-      }
-    }
-    return ENTITIES[e] ?? ENTITIES[e.toLowerCase()] ?? m;
-  });
-}
+const SKIP = new Set(["style", "script", "head", "title"]);
+const LINE_END = new Set(["p", "div", "tr", "h1", "h2", "h3", "h4", "h5", "h6", "li", "blockquote"]);
 
 export function htmlToText(h: string) {
-  return entities(
-    String(h || "")
-      .replace(/<(style|script|head|title)[^>]*>[\s\S]*?<\/\1>/gi, " ")
-      .replace(/<br\s*\/?>/gi, "\n")
-      .replace(/<\/(p|div|tr|h\d|li|blockquote)>/gi, "\n")
-      .replace(/<li[^>]*>/gi, "• ")
-      .replace(/<[^>]+>/g, " "),
-  )
-    .replace(/[ \t\u00a0\u200b-\u200d\u034f]+/g, " ")
+  let out = "";
+  let skip = 0;
+  let depth = 0;
+  let stopped = false;
+  const parser = new Parser(
+    {
+      onopentag(name) {
+        // Absurdly deep nesting only happens in crafted mails and gets slower with every level: stop there.
+        if (++depth > 1500) {
+          stopped = true;
+          return parser.pause();
+        }
+        // Content after a <head> that was never closed.
+        if (name === "body") skip = 0;
+        if (SKIP.has(name)) skip++;
+        else if (!skip) out += name === "br" ? "\n" : name === "li" ? "• " : " ";
+      },
+      ontext(t) {
+        if (!skip && !stopped) out += t;
+      },
+      onclosetag(name) {
+        depth--;
+        if (SKIP.has(name)) skip = Math.max(0, skip - 1);
+        else if (!skip) out += LINE_END.has(name) ? "\n" : name === "br" ? "" : " ";
+      },
+    },
+    { decodeEntities: true, lowerCaseTags: true },
+  );
+  const source = String(h || "");
+  for (let i = 0; i < source.length && !stopped; i += 65536) parser.write(source.slice(i, i + 65536));
+  if (!stopped) parser.end();
+  return out
+    .replace(/\r\n?/g, "\n")
+    .replace(/[ \t\u00a0\u00ad\u200b-\u200d\u034f]+/g, " ")
     .replace(/\s*\n\s*/g, "\n")
-    .replace(/\n{3,}/g, "\n\n")
     .trim();
 }
 

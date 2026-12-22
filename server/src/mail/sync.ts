@@ -288,6 +288,9 @@ class Connection {
     await this.enqueue(async (c) => {
       const before = new Map(all<FolderRow>("SELECT * FROM folders WHERE account_id = ?", this.id).map((f) => [f.id, f]));
       await syncFolders(this, c);
+      // Folders created, renamed or emptied in another app.
+      const sign = (list: FolderRow[]) => list.map((f) => `${f.id}:${f.path}:${f.role}:${f.total}:${f.unread}:${f.selectable}`).sort().join("|");
+      if (sign([...before.values()]) !== sign(all<FolderRow>("SELECT * FROM folders WHERE account_id = ?", this.id))) emit({ type: "account", userId: this.userId, accountId: this.id });
       for (const f of all<FolderRow>("SELECT * FROM folders WHERE account_id = ? AND selectable = 1 AND role NOT IN ('all','flagged','important')", this.id)) {
         const b = before.get(f.id);
         if (f.role === "inbox" || !b || b.uidnext !== f.uidnext || b.total !== f.total || b.unread !== f.unread || now() - f.synced_at > 15 * 60000)
@@ -544,9 +547,13 @@ async function syncMessages(v: Connection, c: ImapFlow, folderId: number, { firs
   const own = ownAddresses(v.userId);
   const lock = await c.getMailboxLock(folder.path);
   const fresh: NewMail[] = [];
+  // The inbox is looked at every minute. Open apps are only told when something is different, otherwise
+  // every phone and tab would reload all its lists each time for nothing.
+  let changed = first || older;
   try {
     const mb = c.mailbox as { uidValidity: bigint; uidNext: number; exists: number };
     if (String(mb.uidValidity) !== folder.uidvalidity) {
+      changed = true;
       if (folder.uidvalidity) run("DELETE FROM messages WHERE folder_id = ?", folder.id);
       run("UPDATE folders SET uidvalidity = ?, complete = 0 WHERE id = ?", String(mb.uidValidity), folder.id);
     }
@@ -586,9 +593,12 @@ async function syncMessages(v: Connection, c: ImapFlow, folderId: number, { firs
             continue;
           }
           const n = [f.has("\\Seen") ? 1 : 0, f.has("\\Flagged") ? 1 : 0, f.has("\\Answered") ? 1 : 0, f.has("$Forwarded") ? 1 : 0];
-          if (n[0] !== z.seen || n[1] !== z.flagged || n[2] !== z.answered || n[3] !== z.forwarded)
+          if (n[0] !== z.seen || n[1] !== z.flagged || n[2] !== z.answered || n[3] !== z.forwarded) {
+            changed = true;
             run("UPDATE messages SET seen = ?, flagged = ?, answered = ?, forwarded = ? WHERE id = ?", n[0], n[1], n[2], n[3], z.id);
+          }
         }
+        if (gone.length) changed = true;
         for (const id of gone) run("DELETE FROM messages WHERE id = ?", id);
       });
       const higher = [...present.keys()].filter((u) => u > (st.max ?? 0) && !isLeaving(folder.id, u));
@@ -603,6 +613,7 @@ async function syncMessages(v: Connection, c: ImapFlow, folderId: number, { firs
         for (const m of raw) {
           if (isLeaving(folder.id, m.uid)) continue;
           const n = store(v, folder, m, previews.get(m.uid) || "", own);
+          if (n) changed = true;
           if (n && !first && !older) fresh.push(n);
         }
       });
@@ -611,10 +622,12 @@ async function syncMessages(v: Connection, c: ImapFlow, folderId: number, { firs
       "UPDATE folders SET synced_at = ?, total = ?, uidnext = ?, unread = (SELECT count(*) FROM messages WHERE folder_id = ? AND seen = 0) WHERE id = ?",
       now(), mb.exists, Number(mb.uidNext || 0), folder.id, folder.id,
     );
+    const after = one<{ total: number; unread: number }>("SELECT total, unread FROM folders WHERE id = ?", folder.id);
+    if (after?.total !== folder.total || after?.unread !== folder.unread) changed = true;
   } finally {
     lock.release();
   }
-  emit({ type: "messages", userId: v.userId, accountId: v.id, folderId: folder.id });
+  if (changed) emit({ type: "messages", userId: v.userId, accountId: v.id, folderId: folder.id });
   if (fresh.length && folder.role === "inbox") {
     // Rules may move or mark new mails first; those are not announced.
     const announce = newMailFilter ? newMailFilter(v.userId, v.id, fresh) : fresh;

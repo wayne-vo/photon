@@ -9,7 +9,8 @@ import { secureHeaders } from "hono/secure-headers";
 import { ZodError } from "zod";
 import { config } from "./config.js";
 import "./db.js";
-import { csrfGuard, loadSession, type AppEnv } from "./auth.js";
+import { csrfGuard, loadSession, pruneSessions, type AppEnv } from "./auth.js";
+import { compressJson, pagePolicy } from "./delivery.js";
 import { authRoutes } from "./routes/auth.js";
 import { meRoutes } from "./routes/me.js";
 import { adminRoutes } from "./routes/admin.js";
@@ -43,6 +44,7 @@ app.use(
 );
 
 const api = new Hono<AppEnv>()
+  .use(compressJson)
   .use(csrfGuard)
   .use(loadSession)
   .get("/health", (c) => c.json({ ok: true, version: config.version }))
@@ -81,21 +83,36 @@ app.onError((err, c) => {
 const indexFile = path.join(config.webDir, "index.html");
 if (fs.existsSync(indexFile)) {
   const rel = path.relative(process.cwd(), config.webDir) || ".";
+  const index = fs.readFileSync(indexFile, "utf8");
+  const policy = pagePolicy(index);
+  // Built files exist as .br/.gz too (web/scripts/precompress.mjs); the browser gets the small version.
   app.use(
     "/assets/*",
     serveStatic({
       root: rel,
+      precompressed: true,
       onFound: (_p, c) => c.header("cache-control", "public, max-age=31536000, immutable"),
     }),
   );
   // Missing build files must be a real 404, not the HTML fallback – otherwise an old
   // tab that asks for a chunk from a previous version gets HTML and crashes.
   app.get("/assets/*", (c) => c.text("Not found", 404));
-  app.use("*", serveStatic({ root: rel, onFound: (_p, c) => c.header("cache-control", "no-cache") }));
+  app.use(
+    "*",
+    serveStatic({
+      root: rel,
+      precompressed: true,
+      onFound: (p, c) => {
+        c.header("cache-control", "no-cache");
+        if (/index\.html(\.\w+)?$/.test(p)) c.header("content-security-policy", policy());
+      },
+    }),
+  );
   // SPA fallback.
   app.get("*", (c) => {
     c.header("cache-control", "no-cache");
-    return c.html(fs.readFileSync(indexFile, "utf8"));
+    c.header("content-security-policy", policy());
+    return c.html(index);
   });
 } else {
   console.warn(`[photon] Web build not found at ${config.webDir} – serving API only.`);
@@ -112,6 +129,8 @@ serve({ fetch: app.fetch, port: config.port, hostname: config.host, serverOption
   dav.backfillContactNames();
   dav.startAll();
   pruneCache();
+  pruneSessions();
+  setInterval(pruneSessions, 24 * 3600_000).unref();
   setInterval(pruneCache, 24 * 3600_000).unref();
   console.log(`[photon] ${config.version} listening on http://${info.address}:${info.port}`);
   if (!config.publicUrl) console.warn("[photon] PUBLIC_URL is not set. Set it to the address users open Photon at.");

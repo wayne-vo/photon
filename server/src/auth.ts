@@ -5,6 +5,8 @@ import { config } from "./config.js";
 import { randomToken, sha256 } from "./crypto.js";
 import { db, now } from "./db.js";
 
+export { clientIp } from "./delivery.js";
+
 export const SESSION_COOKIE = "photon_session";
 function sessionToken(c: Context) {
   return getCookie(c, SESSION_COOKIE);
@@ -149,31 +151,25 @@ export const csrfGuard: MiddlewareHandler = async (c, next) => {
   await next();
 };
 
-/** Very small in-memory limiter for login attempts. */
+/**
+ * Very small in-memory limiter for login attempts. An attempt counts as soon as it starts, not when it has failed:
+ * otherwise a burst of parallel tries would all get through while the first password is still being checked.
+ */
 const attempts = new Map<string, { count: number; until: number }>();
 export function checkRateLimit(key: string) {
-  const entry = attempts.get(key);
   const ts = now();
-  if (entry && entry.until > ts && entry.count >= 8) {
-    throw new HTTPException(429, { message: "too_many_attempts" });
+  if (attempts.size > 1000) for (const [k, v] of attempts) if (v.until < ts) attempts.delete(k);
+  const entry = attempts.get(key);
+  if (!entry || entry.until < ts) {
+    attempts.set(key, { count: 1, until: ts + 15 * 60 * 1000 });
+    return;
   }
+  if (entry.count >= 8) throw new HTTPException(429, { message: "too_many_attempts" });
+  entry.count += 1;
 }
-export function recordFailure(key: string) {
-  const ts = now();
-  const entry = attempts.get(key);
-  if (!entry || entry.until < ts) attempts.set(key, { count: 1, until: ts + 15 * 60 * 1000 });
-  else entry.count += 1;
-}
+/** After a successful sign-in. */
 export function clearFailures(key: string) {
   attempts.delete(key);
-}
-
-export function clientIp(c: Context) {
-  return (
-    c.req.header("x-forwarded-for")?.split(",")[0].trim() ??
-    c.req.header("x-real-ip") ??
-    "unknown"
-  );
 }
 
 /** The user's preferences object (never throws on bad JSON). */
@@ -186,3 +182,7 @@ export function userPrefs(user: UserRow): Record<string, unknown> {
   }
 }
 
+/** Sessions that ran out are only noticed when their device comes back; the rest is cleared here. */
+export function pruneSessions() {
+  db.prepare("DELETE FROM sessions WHERE expires_at < ?").run(now());
+}

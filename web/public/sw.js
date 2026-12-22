@@ -52,6 +52,13 @@ async function trim(name, max) {
   for (let i = 0; i < keys.length - max; i++) await cache.delete(keys[i]);
 }
 
+/** Listing thousands of entries is slow: once after a burst of new pictures, not after each of them. */
+const trimming = new Map();
+function trimSoon(name, max) {
+  clearTimeout(trimming.get(name));
+  trimming.set(name, setTimeout(() => (trimming.delete(name), trim(name, max).catch(() => undefined)), 3000));
+}
+
 async function networkFirst(request, cacheName) {
   const cache = await caches.open(cacheName);
   try {
@@ -76,7 +83,7 @@ async function cacheFirst(request, cacheName, max) {
   if (hit) return hit;
   const res = await fetch(request);
   if (res.ok && res.status === 200) {
-    cache.put(request, res.clone()).then(() => trim(cacheName, max)).catch(() => undefined);
+    cache.put(request, res.clone()).then(() => trimSoon(cacheName, max)).catch(() => undefined);
   }
   return res;
 }

@@ -1,3 +1,4 @@
+import { dateText } from "./intl";
 import { useEffect, useSyncExternalStore } from "react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { api } from "./api";
@@ -512,13 +513,13 @@ export function senderColor(s: string) {
 export function listDate(ts: number, locale: string, now = new Date()) {
   const d = new Date(ts);
   const sameDay = d.toDateString() === now.toDateString();
-  if (sameDay) return d.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" });
+  if (sameDay) return dateText(d, locale, { hour: "2-digit", minute: "2-digit" });
   const y = new Date(now);
   y.setDate(now.getDate() - 1);
   if (d.toDateString() === y.toDateString()) return locale.startsWith("de") ? "Gestern" : "Yesterday";
-  if (now.getTime() - ts < 6 * 864e5) return d.toLocaleDateString(locale, { weekday: "long" });
-  if (d.getFullYear() === now.getFullYear()) return d.toLocaleDateString(locale, { day: "numeric", month: "short" });
-  return d.toLocaleDateString(locale, { day: "2-digit", month: "2-digit", year: "2-digit" });
+  if (now.getTime() - ts < 6 * 864e5) return dateText(d, locale, { weekday: "long" });
+  if (d.getFullYear() === now.getFullYear()) return dateText(d, locale, { day: "numeric", month: "short" });
+  return dateText(d, locale, { day: "2-digit", month: "2-digit", year: "2-digit" });
 }
 
 export function newDraftId() {
