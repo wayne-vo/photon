@@ -91,6 +91,7 @@ function MicrosoftSignIn({ email, extra, onDone, onCancel }: { email: string; ex
   const [code, setCode] = useState<{ id: string; code: string; url: string; interval: number } | null>(null);
   const [err, setErr] = useState("");
   const [copied, setCopied] = useState(false);
+  const [sendError, setSendError] = useState("");
   const stop = useRef(false);
   useEffect(() => {
     stop.current = false;
@@ -102,8 +103,8 @@ function MicrosoftSignIn({ email, extra, onDone, onCancel }: { email: string; ex
         const poll = async () => {
           if (stop.current) return;
           try {
-            const r = await api<{ waiting: boolean }>("/mail/accounts/microsoft/poll", { body: { id: c.id, email, ...extra } });
-            if (!r.waiting) return onDone();
+            const r = await api<{ waiting: boolean; sendError?: string }>("/mail/accounts/microsoft/poll", { body: { id: c.id, email, ...extra } });
+            if (!r.waiting) return r.sendError ? setSendError(r.sendError) : onDone();
             timer = window.setTimeout(poll, c.interval * 1000);
           } catch (e) {
             setErr(errorMessage(t, e));
@@ -119,6 +120,17 @@ function MicrosoftSignIn({ email, extra, onDone, onCancel }: { email: string; ex
       window.clearTimeout(timer);
     };
   }, [email]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (sendError)
+    return (
+      <div className="space-y-4">
+        <Notice tone="danger">
+          {t("mailboxes.ms.sendProblem")} {errorMessage(t, { code: sendError })}
+        </Notice>
+        <Button variant="primary" className="w-full" onClick={onDone}>
+          {t("common.ok")}
+        </Button>
+      </div>
+    );
   return (
     <div className="space-y-4">
       {err ? (
@@ -129,6 +141,7 @@ function MicrosoftSignIn({ email, extra, onDone, onCancel }: { email: string; ex
         </div>
       ) : (
         <>
+          <Notice>{t("mailboxes.ms.imapHint")}</Notice>
           <p className="text-[14.5px] text-muted">{t("mailboxes.ms.intro")}</p>
           <div className="flex items-center justify-center gap-3 rounded-2xl bg-surface-2 py-5">
             <span className="font-mono text-[28px] font-bold tracking-[0.2em]">{code.code}</span>

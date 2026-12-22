@@ -84,6 +84,8 @@ export function errorCode(e: unknown): string {
   const x = e as { responseText?: string; message?: string; authenticationFailed?: boolean; code?: string };
   if (x instanceof MailError) return x.code;
   const m = String(x?.responseText || x?.message || e || "");
+  // Outlook.com switches sending from other mail apps off for many new accounts; receiving still works.
+  if (/SmtpClientAuthentication is disabled/i.test(`${m} ${x?.message ?? ""} ${(e as { response?: string })?.response ?? ""}`)) return "smtp_disabled";
   if (x?.authenticationFailed || /auth|login|credentials|password/i.test(m)) return "mail_auth";
   if (/ENOTFOUND|EAI_AGAIN/.test(m)) return "mail_not_found";
   if (/ECONNREFUSED|ETIMEDOUT|timeout/i.test(m)) return "mail_unreachable";
