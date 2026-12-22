@@ -604,12 +604,12 @@ export const mailRoutes = new Hono<AppEnv>()
 
   .post("/webmail", async (c) => {
     const b = z
-      .object({ email: z.string().trim().email().max(320).optional(), name: z.string().trim().max(120).default(""), accountId: z.number().int().optional(), ...viewSize })
+      .object({ email: z.string().trim().email().max(320).optional(), name: z.string().trim().max(120).default(""), accountId: z.number().int().optional(), variant: z.enum(["private", "work"]).default("private"), ...viewSize })
       .refine((x) => !!x.email || !!x.accountId)
       .parse(await c.req.json());
     const user = c.get("user");
     if (!b.accountId && one("SELECT 1 FROM accounts WHERE user_id = ? AND lower(email) = lower(?)", user.id, b.email!)) throw new HTTPException(409, { message: "mailbox_exists" });
-    return c.json({ id: await webmail.view(user.id, { email: b.email ?? "", name: b.name, accountId: b.accountId }, { width: b.width, height: b.height }) });
+    return c.json({ id: await webmail.view(user.id, { email: b.email ?? "", name: b.name, accountId: b.accountId, variant: b.variant }, { width: b.width, height: b.height }) });
   })
 
   /** The live picture of the page and where it stands. */

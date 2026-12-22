@@ -188,6 +188,7 @@ function AddMailbox({ onClose }: { onClose: () => void }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [wish, setWish] = useState("");
+  const [variant, setVariant] = useState<"private" | "work">("private");
   const webmail = useWebmail().data?.available;
 
   const finish = () => {
@@ -199,7 +200,7 @@ function AddMailbox({ onClose }: { onClose: () => void }) {
     e.preventDefault();
     if (tile === "outlookweb") {
       onClose();
-      return openWebmail({ email, name });
+      return openWebmail({ email, name, variant });
     }
     setErr("");
     setBusy(true);
@@ -267,7 +268,31 @@ function AddMailbox({ onClose }: { onClose: () => void }) {
 
       {step === "address" && (
         <form onSubmit={detect} className="space-y-4">
-          {tile === "outlookweb" && <Notice>{t("webmail.intro")}</Notice>}
+          {tile === "outlookweb" && (
+            <>
+              <Field label={t("webmail.kindLabel")}>
+                {() => (
+                  <div className="grid grid-cols-2 gap-2">
+                    {(["private", "work"] as const).map((v) => (
+                      <button
+                        key={v}
+                        type="button"
+                        onClick={() => setVariant(v)}
+                        className={cn(
+                          "rounded-xl border px-3 py-2.5 text-left text-[13.5px]",
+                          variant === v ? "border-accent bg-accent/10 text-fg" : "border-line bg-surface-2 text-muted hover:border-accent",
+                        )}
+                      >
+                        <span className="block font-semibold">{t(v === "private" ? "webmail.kindPrivate" : "webmail.kindWork")}</span>
+                        <span className="mt-0.5 block text-[12px] text-subtle">{t(v === "private" ? "webmail.kindPrivateHint" : "webmail.kindWorkHint")}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </Field>
+              <Notice>{t(variant === "work" ? "webmail.introWork" : "webmail.intro")}</Notice>
+            </>
+          )}
           <Field label={t("field.email")} hint={tile === "icloud" ? t("mailboxes.icloudAddressHint") : undefined}>
             {(id) => <Input id={id} type="email" autoFocus required value={email} onChange={(e) => setEmail(e.target.value)} autoCapitalize="none" autoComplete="email" placeholder={`name@${TILES.find((x) => x.key === tile)?.domain || "example.com"}`} />}
           </Field>

@@ -31,6 +31,7 @@ function WebmailView({ req, onClose }: { req: WebmailRequest; onClose: () => voi
   const [text, setText] = useState("");
   const [attempt, setAttempt] = useState(0);
   const isNew = !req.accountId;
+  const fallbackName = req.variant === "work" ? "Microsoft 365" : "Outlook.com";
 
   useEffect(() => {
     let es: EventSource | null = null;
@@ -41,7 +42,7 @@ function WebmailView({ req, onClose }: { req: WebmailRequest; onClose: () => voi
     const leave = () => void api(`/mail/webmail/${session}`, { method: "DELETE" }).then(() => invalidateMail(qc)).catch(() => undefined);
     setErr("");
     setFrame(null);
-    void api<{ id: string }>("/mail/webmail", { body: { email: req.email || undefined, name: req.name, accountId: req.accountId, ...size } })
+    void api<{ id: string }>("/mail/webmail", { body: { email: req.email || undefined, name: req.name, accountId: req.accountId, variant: req.variant, ...size } })
       .then((x) => {
         session = x.id;
         if (gone) return leave();
@@ -161,12 +162,12 @@ function WebmailView({ req, onClose }: { req: WebmailRequest; onClose: () => voi
   };
 
   return createPortal(
-    <div className="kb-fit fixed inset-0 z-[78] flex items-center justify-center md:p-6" role="dialog" aria-modal="true" aria-label="Outlook.com">
+    <div className="kb-fit fixed inset-0 z-[78] flex items-center justify-center md:p-6" role="dialog" aria-modal="true" aria-label={fallbackName}>
       <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" />
       <div className="relative flex h-full w-full flex-col overflow-hidden bg-surface pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] md:max-w-[1200px] md:rounded-[24px] md:border md:border-line md:py-0 md:shadow-float">
         <div className="flex items-center gap-2 border-b border-line px-3 py-2">
           <Lock className="size-4 shrink-0 text-subtle" />
-          <span className="min-w-0 flex-1 truncate text-[14px] font-semibold">{host || "Outlook.com"}</span>
+          <span className="min-w-0 flex-1 truncate text-[14px] font-semibold">{host || fallbackName}</span>
           <button onClick={onClose} className="rounded-full p-2 text-muted hover:bg-surface-2 hover:text-fg" aria-label={t("common.close")}>
             <X className="size-5" />
           </button>

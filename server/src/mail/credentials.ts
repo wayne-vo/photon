@@ -17,7 +17,7 @@ export interface WebCookie {
 export type Secret =
   | { kind: "password"; password: string }
   | { kind: "microsoft"; tenant: string; refresh: string }
-  | { kind: "webmail"; cookies: WebCookie[] };
+  | { kind: "webmail"; cookies: WebCookie[]; base?: string };
 
 export interface AccountRow {
   id: number;
