@@ -5,6 +5,8 @@ All notable changes to Photon. Versions follow [Semantic Versioning](https://sem
 
 ## [Unreleased]
 
+## [0.3.0] – 2026-12-22
+
 ### Added
 - Remote access for AI apps (Settings → Fernzugriff): Photon is now an MCP server at `/mcp`. Add it as a custom
   connector in the Claude app and Claude can list, search and read your mail and calendar, tidy up (move, archive,
@@ -14,6 +16,18 @@ All notable changes to Photon. Versions follow [Semantic Versioning](https://sem
   good is never possible from outside; sent mail waits 30 seconds in the outbox.
 - Mac: "Open links in" (Settings → Mail) now appears on the Mac too – default browser, Safari, Chrome or Edge.
   Brave and Firefox register no link scheme on macOS; they get links when they are the default browser.
+
+### Changed
+- Faster with big mailboxes: inbox and counters are read from a narrow index (40,000 mails: inbox 166 → 48 ms, a
+  folder 62 → 7 ms), and open apps reload their lists only when something changed instead of every minute.
+- Smaller downloads: app files and lists are sent compressed (start script 695 → 176 KB).
+
+### Security
+- HTML mails are cleaned with a real HTML parser. A crafted 200 KB mail could keep the server busy for 15 seconds.
+- Pictures, sender logos and unsubscribe links are only fetched from public addresses, checked while connecting and
+  with a size limit. Sender logos could point at addresses in the home network before.
+- The sign-in limit can no longer be dodged with a made-up `X-Forwarded-For` header or many tries at once.
+- The app page has a Content Security Policy: only Photon's own scripts run.
 
 ### Fixed
 - iPhone: swiping in from the left edge of the mail list no longer ends in "Something went wrong" – it opens the
