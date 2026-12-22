@@ -12,8 +12,14 @@ import { emit, foreign, searchIndex, type BodyRow, type NewMail } from "./sync.j
 import { htmlToText, previewFrom } from "./text.js";
 
 const BROWSER = process.env.PHOTON_BROWSER_URL || "";
-const BASE = process.env.PHOTON_WEBMAIL_URL || "https://outlook.live.com"; // replaced in tests
-const home = new URL(BASE);
+// Two web versions of Outlook, chosen per mailbox: private Microsoft accounts (sign-in via login.live.com) and
+// work/school Microsoft 365 accounts (sign-in via login.microsoftonline.com). Both are read through owa.ts, which only
+// looks at the shape of the answers, not the host.
+const LIVE = "https://outlook.live.com";
+const OFFICE = "https://outlook.office.com";
+const OVERRIDE = process.env.PHOTON_WEBMAIL_URL || ""; // tests point this at a stand-in; then it wins for every variant
+export type WebmailVariant = "private" | "work";
+export const baseFor = (v: WebmailVariant): string => OVERRIDE || (v === "work" ? OFFICE : LIVE);
 const EVERY = 5 * 60_000;
 const IDLE_CLOSE = 3 * 60_000;
 const SIGNIN_CLOSE = 15 * 60_000; // time to fetch a code from another app
@@ -66,7 +72,7 @@ function connect(): Promise<Cdp> {
   return browser;
 }
 
-function mayOpen(raw: string, main: boolean) {
+function mayOpen(raw: string, main: boolean, home: URL) {
   let u: URL;
   try {
     u = new URL(raw);
@@ -126,8 +132,11 @@ class Page {
   private size = { width: 1200, height: 860 };
   private density = 1;
   private lastPicture = "";
+  readonly home: URL;
 
-  constructor(public userId: string, public accountId: number | null, public email: string, public name = "") {}
+  constructor(public userId: string, public accountId: number | null, public email: string, public name = "", public base = LIVE) {
+    this.home = new URL(base);
+  }
 
   static async start(p: Page, cookies: WebCookie[], size?: { width: number; height: number }) {
     if (open.size >= MAX_OPEN) {
@@ -174,14 +183,14 @@ class Page {
   async go(path = "/mail/0/") {
     this.used = now();
     this.movedAt = now();
-    await this.cmd("Page.navigate", { url: `${BASE}${path}?login_hint=${encodeURIComponent(this.email)}` });
+    await this.cmd("Page.navigate", { url: `${this.base}${path}?login_hint=${encodeURIComponent(this.email)}` });
   }
 
   get signedIn() {
     try {
       const u = new URL(this.url);
       // Signed out, Outlook's page shows up for a moment, too, before it sends on to the sign-in.
-      return u.host === home.host && u.pathname.startsWith("/mail") && (this.listSeen || now() - this.movedAt > SETTLED);
+      return u.host === this.home.host && u.pathname.startsWith("/mail") && (this.listSeen || now() - this.movedAt > SETTLED);
     } catch {
       return false;
     }
@@ -190,7 +199,7 @@ class Page {
   get atSignIn() {
     try {
       const u = new URL(this.url);
-      return u.host !== home.host && HOSTS.some((d) => u.hostname === d || u.hostname.endsWith("." + d));
+      return u.host !== this.home.host && HOSTS.some((d) => u.hostname === d || u.hostname.endsWith("." + d));
     } catch {
       return false;
     }
@@ -199,7 +208,7 @@ class Page {
   private event(method: string, p: Params) {
     if (method === "Fetch.requestPaused") {
       const url = (p.request as { url: string }).url;
-      const ok = mayOpen(url, p.frameId === this.target);
+      const ok = mayOpen(url, p.frameId === this.target, this.home);
       void this.cmd(ok ? "Fetch.continueRequest" : "Fetch.failRequest", { requestId: p.requestId, ...(ok ? {} : { errorReason: "Aborted" }) }).catch(() => undefined);
     } else if (method === "Page.frameNavigated") {
       const f = p.frame as { id: string; parentId?: string; url: string };
@@ -215,7 +224,7 @@ class Page {
       void this.picture(String(p.data), m.deviceWidth, m.deviceHeight).then(done, done);
     } else if (method === "Network.responseReceived") {
       const r = p.response as { url: string; mimeType: string; status: number };
-      if (r.status === 200 && r.url.startsWith(home.origin + "/") && /json|text\/plain/.test(r.mimeType)) this.answers.set(String(p.requestId), r.url);
+      if (r.status === 200 && r.url.startsWith(this.home.origin + "/") && /json|text\/plain/.test(r.mimeType)) this.answers.set(String(p.requestId), r.url);
     } else if (method === "Network.loadingFinished") {
       const url = this.answers.get(String(p.requestId));
       if (url && this.answers.delete(String(p.requestId))) void this.read(String(p.requestId), url);
@@ -379,10 +388,15 @@ function savedCookies(a: AccountRow): WebCookie[] {
   const s = readSecret(a);
   return s.kind === "webmail" ? s.cookies : [];
 }
+// Which Outlook a saved mailbox belongs to. Older mailboxes have no base stored: those are private (outlook.live.com).
+function savedBase(a: AccountRow): string {
+  const s = readSecret(a);
+  return s.kind === "webmail" && s.base ? s.base : LIVE;
+}
 async function keepCookies(page: Page) {
   if (!page.accountId || page.closed) return;
   const cookies = await page.cookies().catch(() => null);
-  if (cookies?.length) run("UPDATE accounts SET secret_enc = ? WHERE id = ? AND provider = 'outlookweb'", sealSecret({ kind: "webmail", cookies }), page.accountId);
+  if (cookies?.length) run("UPDATE accounts SET secret_enc = ? WHERE id = ? AND provider = 'outlookweb'", sealSecret({ kind: "webmail", cookies, base: page.base }), page.accountId);
 }
 
 async function pageOf(id: number): Promise<Page> {
@@ -391,7 +405,7 @@ async function pageOf(id: number): Promise<Page> {
   if (!z || !a) throw new MailError("mailbox_disconnected", 409);
   if (z.page && !z.page.closed) return z.page;
   z.opening ??= (async () => {
-    const p = new Page(a.user_id, a.id, a.email, a.name);
+    const p = new Page(a.user_id, a.id, a.email, a.name, savedBase(a));
     p.onList = () => {
       if (z.page === p) importList(a, p);
     };
@@ -575,7 +589,7 @@ export interface Size {
 }
 
 /** Opens the sign-in for a new mailbox, or the page of an existing one. */
-export async function view(userId: string, o: { email: string; name: string; accountId?: number }, size: Size) {
+export async function view(userId: string, o: { email: string; name: string; accountId?: number; variant?: WebmailVariant }, size: Size) {
   if (o.accountId) {
     const a = one<AccountRow>("SELECT * FROM accounts WHERE id = ? AND user_id = ? AND provider = 'outlookweb'", o.accountId, userId);
     if (!a) throw new MailError("not_found", 404);
@@ -583,7 +597,7 @@ export async function view(userId: string, o: { email: string; name: string; acc
     return (await pageOf(a.id)).id;
   }
   for (const p of [...open]) if (p.userId === userId && !p.accountId) await p.close();
-  return (await Page.start(new Page(userId, null, o.email.toLowerCase(), o.name), [], size)).id;
+  return (await Page.start(new Page(userId, null, o.email.toLowerCase(), o.name, baseFor(o.variant ?? "private")), [], size)).id;
 }
 
 export function pageFor(userId: string, id: string): Page {
@@ -593,13 +607,13 @@ export function pageFor(userId: string, id: string): Page {
 }
 
 /** Signed in: keeps the cookies and turns the page into a mailbox (or renews the one it belongs to). */
-export async function finish(page: Page, create: (o: { email: string; name: string; secret: { kind: "webmail"; cookies: WebCookie[] } }) => number) {
+export async function finish(page: Page, create: (o: { email: string; name: string; secret: { kind: "webmail"; cookies: WebCookie[]; base: string } }) => number) {
   if (!page.signedIn) throw new MailError("webmail_signin", 409);
   let id = page.accountId;
   if (id) await keepCookies(page);
   else {
     const cookies = await page.cookies();
-    id = create({ email: page.email, name: page.name, secret: { kind: "webmail", cookies } });
+    id = create({ email: page.email, name: page.name, secret: { kind: "webmail", cookies, base: page.base } });
     run("INSERT INTO folders (account_id, path, name, role, complete) VALUES (?, 'INBOX', 'INBOX', 'inbox', 1)", id);
   }
   await page.close();

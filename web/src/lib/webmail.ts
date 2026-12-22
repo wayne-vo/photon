@@ -13,6 +13,8 @@ export interface WebmailRequest {
   accountId?: number;
   email: string;
   name?: string;
+  /** For a new mailbox: private Outlook.com or a work/school Microsoft 365 account. */
+  variant?: "private" | "work";
 }
 let current: WebmailRequest | null = null;
 const listeners = new Set<() => void>();
