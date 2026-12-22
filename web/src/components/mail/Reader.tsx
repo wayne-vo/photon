@@ -2,11 +2,12 @@ import { dateText } from "@/lib/intl";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { openExternal } from "@/lib/links";
 import { useQueryClient } from "@tanstack/react-query";
-import {
+import { AppWindow,
   Archive, BellOff, Bell, ChevronLeft, ChevronDown, ChevronUp, Code2, CornerUpLeft, CornerUpRight, Download, Eye, FileText, FolderInput, Image as ImageIcon,
   Mail, MailOpen, MoreHorizontal, Printer, Clock, AlarmClockOff, Reply, ReplyAll, ShieldAlert, ShieldOff, Star, Trash2, Undo2, UserX, MailX, Copy, PenSquare, CalendarPlus, ListTodo, Info, FileDown, Cloud, FileStack,
   Sparkles, MessageCircle, Square,
 } from "lucide-react";
+import { openWebmail, replyInWebmail } from "@/lib/webmail";
 import { useLocation, useNavigate } from "react-router";
 import { aiWrite, useAiReady } from "@/lib/ai";
 import { SummaryCard } from "@/components/ai/SummaryCard";
@@ -568,6 +569,7 @@ export function Reader({
 
   const reply = (b: MessageBody, kind: "reply" | "all" | "forward") => {
     if (!accounts.data) return;
+    if (kind !== "forward" && replyInWebmail(accounts.data, clicked.accountId)) return;
     openCompose(kind === "forward" ? forwardFrom(b, accounts.data, t, locale) : replyFrom(b, accounts.data, kind === "all", t, locale));
   };
 
@@ -575,6 +577,7 @@ export function Reader({
   const replyTarget = list.filter((m) => m.role !== "sent" && m.role !== "drafts").at(-1) ?? last;
   const answer = async (kind: "reply" | "all" | "forward") => {
     if (!replyTarget || !accounts.data) return;
+    if (kind !== "forward" && replyInWebmail(accounts.data, clicked.accountId)) return;
     const b = await api<MessageBody>(`/mail/messages/${replyTarget.id}`).catch(() => null);
     if (b) reply(b, kind);
   };
@@ -821,7 +824,15 @@ export function Reader({
               onReply={reply}
             />
           ))}
-          {last && last.role !== "drafts" && accounts.data && (
+          {account?.provider === "outlookweb" && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-surface p-3.5 text-[13.5px] text-muted">
+              <span className="min-w-0 flex-1 basis-56">{t("webmail.readerHint")}</span>
+              <Button icon={<AppWindow className="size-4" />} onClick={() => openWebmail({ accountId: account.id, email: account.email })}>
+                {t("webmail.open")}
+              </Button>
+            </div>
+          )}
+          {last && last.role !== "drafts" && accounts.data && account?.provider !== "outlookweb" && (
             <QuickReply
               last={list.filter((m) => m.role !== "sent").at(-1) ?? last}
               onOpenFull={async (text) => {

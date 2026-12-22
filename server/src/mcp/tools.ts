@@ -34,7 +34,7 @@ const ACTION_SCHEMA = (() => {
 
 function accountsText(userId: string) {
   const acc = all<{ id: number; email: string; label: string; provider: string }>("SELECT id, email, label, provider FROM accounts WHERE user_id = ? ORDER BY position, id", userId);
-  return acc.map((a) => `mailbox ${a.id}: ${a.label || a.email} <${a.email}>${a.provider === "disposable" ? " (receive only)" : ""}`).join("\n");
+  return acc.map((a) => `mailbox ${a.id}: ${a.label || a.email} <${a.email}>${a.provider === "disposable" ? " (receive only)" : a.provider === "outlookweb" ? " (read only)" : ""}`).join("\n");
 }
 
 /** Mails already in a trash folder (or in a mailbox without one) are left alone by "delete": that would delete them for good. */
@@ -287,7 +287,7 @@ function outgoing(userId: string, a: Record<string, unknown>): { mail: send.Outg
   const accountId =
     (a.accountId ? one<{ id: number }>("SELECT id FROM accounts WHERE id = ? AND user_id = ?", Number(a.accountId), userId)?.id : undefined) ??
     replyTo?.account_id ??
-    one<{ id: number }>("SELECT id FROM accounts WHERE user_id = ? AND provider != 'disposable' ORDER BY position, id LIMIT 1", userId)?.id;
+    one<{ id: number }>("SELECT id FROM accounts WHERE user_id = ? AND provider NOT IN ('disposable', 'outlookweb') ORDER BY position, id LIMIT 1", userId)?.id;
   if (!accountId) return { error: "No mailbox to write from." };
   return {
     mail: {

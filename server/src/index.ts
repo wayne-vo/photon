@@ -28,6 +28,7 @@ import { MailError } from "./mail/credentials.js";
 import * as sync from "./mail/sync.js";
 import * as send from "./mail/send.js";
 import "./mail/disposable.js";
+import "./mail/webmail.js";
 import * as push from "./mail/push.js";
 import * as rules from "./mail/rules.js";
 

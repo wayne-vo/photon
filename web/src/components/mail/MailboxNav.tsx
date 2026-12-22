@@ -1,10 +1,11 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { NavLink, useNavigate } from "react-router";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
-import {
+import { AppWindow,
   AlertTriangle, Archive, CalendarClock, ChevronDown, ChevronRight, Clock, File, FileText, Flag, Folder, FolderPlus, Inbox,
   Layers, Mail, Shapes, MailOpen, Newspaper, Paperclip, Pencil, Receipt, RefreshCw, Send, Settings, ShieldAlert, Star, Sun, Trash2, Eraser, EyeOff,
 } from "lucide-react";
+import { openWebmail } from "@/lib/webmail";
 import { api } from "@/lib/api";
 import { errorMessage, useT, type MessageKey } from "@/lib/i18n";
 import {
@@ -127,6 +128,7 @@ export function accountMenuItems({ qc, t, navigate, account, all, onNewFolder }:
 }): MenuItem[] {
   const name = accountName(account, all);
   return [
+    ...(account.provider === "outlookweb" ? [{ label: t("webmail.open"), icon: <AppWindow />, onClick: () => openWebmail({ accountId: account.id, email: account.email }) }] : []),
     { label: t("common.refresh"), icon: <RefreshCw />, onClick: () => void refresh(qc, t, { accountId: account.id }) },
     { label: t("menu.markAllRead"), icon: <MailOpen />, onClick: () => void markBoxRead(qc, t, `inbox:${account.id}`, "all") },
     { label: t("common.rename"), icon: <Pencil />, separator: true, onClick: () => void renameAccount(qc, t, account, all) },
@@ -203,7 +205,7 @@ function AccountSection({ account, folders, onNavigate, onNewFolder, solo }: {
     }
   };
   const { roles, rest } = useMemo(() => folderTree(folders), [folders]);
-  const canFolders = account.provider !== "disposable";
+  const canFolders = account.provider !== "disposable" && account.provider !== "outlookweb";
   const name = accountName(account, accounts.data);
   const action = useMailAction();
   /** Dropped mails move into the folder (only mails of this mailbox; IMAP can't move between accounts). */

@@ -11,6 +11,7 @@ import { detect, OUTLOOK_PERSONAL_SMTP, PROVIDERS } from "../mail/providers.js";
 import * as sync from "../mail/sync.js";
 import * as send from "../mail/send.js";
 import * as disposable from "../mail/disposable.js";
+import * as webmail from "../mail/webmail.js";
 import * as push from "../mail/push.js";
 import { baseDomain, fetchImage, oneClickUnsubscribe, prepareHtml } from "../mail/html.js";
 import { safeFetch } from "../mail/safeFetch.js";
@@ -416,6 +417,8 @@ const actionSchema = z.object({
   target: z.number().int().optional(),
 });
 
+const viewSize = { width: z.number().int().min(300).max(1600), height: z.number().int().min(300).max(1400) };
+
 const serverSchema = z.object({
   imapHost: z.string().trim().min(1).max(255),
   imapPort: z.number().int().min(1).max(65535),
@@ -596,6 +599,77 @@ export const mailRoutes = new Hono<AppEnv>()
     }
   })
 
+  // ---- Outlook.com through the server browser ---------------------------------
+  .get("/webmail", (c) => c.json({ available: webmail.available() }))
+
+  .post("/webmail", async (c) => {
+    const b = z
+      .object({ email: z.string().trim().email().max(320).optional(), name: z.string().trim().max(120).default(""), accountId: z.number().int().optional(), ...viewSize })
+      .refine((x) => !!x.email || !!x.accountId)
+      .parse(await c.req.json());
+    const user = c.get("user");
+    if (!b.accountId && one("SELECT 1 FROM accounts WHERE user_id = ? AND lower(email) = lower(?)", user.id, b.email!)) throw new HTTPException(409, { message: "mailbox_exists" });
+    return c.json({ id: await webmail.view(user.id, { email: b.email ?? "", name: b.name, accountId: b.accountId }, { width: b.width, height: b.height }) });
+  })
+
+  /** The live picture of the page and where it stands. */
+  .get("/webmail/:id/events", (c) => {
+    const page = webmail.pageFor(c.get("user").id, c.req.param("id"));
+    const size = z.object({ width: z.coerce.number().pipe(viewSize.width), height: z.coerce.number().pipe(viewSize.height), density: z.coerce.number().min(1).max(2).default(1) }).parse(c.req.query());
+    return streamSSE(c, async (stream) => {
+      const state = () => JSON.stringify({ host: webmail.hostOf(page.url), signedIn: page.signedIn, closed: page.closed });
+      const viewer = {
+        frame: (f: webmail.Frame) => stream.writeSSE({ event: "frame", data: JSON.stringify(f) }),
+        state: () => void stream.writeSSE({ event: "state", data: state() }),
+      };
+      stream.onAbort(() => void page.unwatch(viewer));
+      await stream.writeSSE({ event: "state", data: state() });
+      await page.watch(viewer, size);
+      while (!stream.aborted && !page.closed && page.viewer === viewer) {
+        await stream.sleep(5000);
+        await stream.writeSSE({ event: "state", data: state() });
+      }
+      await page.unwatch(viewer);
+    });
+  })
+
+  .post("/webmail/:id/input", async (c) => {
+    const xy = { x: z.number().min(0).max(3000), y: z.number().min(0).max(3000) };
+    const { events } = z
+      .object({
+        events: z
+          .array(
+            z.discriminatedUnion("type", [
+              z.object({ type: z.literal("tap"), ...xy }),
+              z.object({ type: z.literal("wheel"), ...xy, dx: z.number().min(-5000).max(5000), dy: z.number().min(-5000).max(5000) }),
+              z.object({ type: z.literal("text"), text: z.string().max(20000) }),
+              z.object({ type: z.literal("key"), key: z.string().max(20) }),
+            ]),
+          )
+          .max(100),
+      })
+      .parse(await c.req.json());
+    return c.json(await webmail.pageFor(c.get("user").id, c.req.param("id")).input(events));
+  })
+
+  .post("/webmail/:id/finish", async (c) => {
+    const user = c.get("user");
+    const id = await webmail.finish(webmail.pageFor(user.id, c.req.param("id")), (o) =>
+      insertAccount(user.id, {
+        ...o, label: "", color: PROVIDERS.outlook.color, provider: "outlookweb", area: "private",
+        imapHost: "", imapPort: 0, imapTls: true, smtpHost: "", smtpPort: 0, smtpTls: true, username: o.email, savesSent: null,
+      }),
+    );
+    return c.json(publicAccount(myAccount(user.id, id)));
+  })
+
+  .delete("/webmail/:id", async (c) => {
+    await webmail.leave(webmail.pageFor(c.get("user").id, c.req.param("id")));
+    return c.json({ ok: true });
+  })
+
+  .get("/accounts/:id/webmail-diagnosis", async (c) => c.json(await webmail.diagnosis(c.get("user").id, Number(c.req.param("id")))))
+
   .patch("/accounts/:id", async (c) => {
     const user = c.get("user");
     const a = myAccount(user.id, Number(c.req.param("id")));
@@ -653,7 +727,7 @@ export const mailRoutes = new Hono<AppEnv>()
   .delete("/accounts/:id", async (c) => {
     const user = c.get("user");
     const a = myAccount(user.id, Number(c.req.param("id")));
-    if (a.provider === "disposable") await sync.foreign.disposable?.dispose(a.id);
+    if (sync.foreign[a.provider]) await sync.foreign[a.provider].dispose(a.id);
     else await sync.stopAccount(a.id);
     forget(a.id);
     run("DELETE FROM accounts WHERE id = ?", a.id);
