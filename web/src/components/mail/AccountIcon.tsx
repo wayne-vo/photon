@@ -95,7 +95,7 @@ export const ACCOUNT_ICONS: { key: string; icon: IconC | typeof Mail; brand?: bo
   { key: "sparkles", icon: Sparkles },
 ];
 
-const BY_PROVIDER: Record<string, string> = { icloud: "apple", gmail: "google", outlook: "microsoft", outlookweb: "microsoft", yahoo: "yahoo", disposable: "hourglass" };
+const BY_PROVIDER: Record<string, string> = { icloud: "apple", gmail: "google", outlook: "microsoft", yahoo: "yahoo", disposable: "hourglass" };
 
 /** The symbol a mailbox shows: the user's pick, else one from its provider (iCloud → Apple, …), else an envelope. */
 export function accountIconKey(a: Pick<Account, "icon" | "provider" | "email">) {

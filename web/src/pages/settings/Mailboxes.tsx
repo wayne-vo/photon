@@ -1,13 +1,12 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useSearchParams } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, AppWindow, AtSign, Check, ChevronRight, Copy, ExternalLink, PenLine, Plus, Trash2, Wifi } from "lucide-react";
+import { AlertTriangle, AtSign, Check, ChevronRight, Copy, ExternalLink, PenLine, Plus, Trash2, Wifi } from "lucide-react";
 import { SignatureEditor } from "@/components/mail/SignatureEditor";
 import { toast } from "@/components/Toast";
 import { api, ApiError } from "@/lib/api";
 import { errorMessage, useT, type MessageKey } from "@/lib/i18n";
 import { accountName, invalidateMail, useAccounts, type Account, type Area } from "@/lib/mail";
-import { openWebmail, useWebmail } from "@/lib/webmail";
 import { Badge, Button, Card, Field, Input, Modal, Notice, PageHeader, Segmented, Spinner, Toggle, cn } from "@/components/ui";
 
 interface Detected {
@@ -32,7 +31,6 @@ const TILES = [
   { key: "icloud", name: "iCloud", color: "#3b82f6", domain: "icloud.com" },
   { key: "gmail", name: "Gmail", color: "#ea4335", domain: "gmail.com" },
   { key: "outlook", name: "Outlook · Microsoft 365", color: "#0a64d6", domain: "outlook.com" },
-  { key: "outlookweb", name: "", color: "#0f6cbd", domain: "outlook.com" },
   { key: "imap", name: "", color: "#5b6b8c", domain: "" },
   { key: "disposable", name: "", color: "#8e8e93", domain: "" },
 ] as const;
@@ -188,8 +186,6 @@ function AddMailbox({ onClose }: { onClose: () => void }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [wish, setWish] = useState("");
-  const [variant, setVariant] = useState<"private" | "work">("private");
-  const webmail = useWebmail().data?.available;
 
   const finish = () => {
     void invalidateMail(qc);
@@ -198,10 +194,6 @@ function AddMailbox({ onClose }: { onClose: () => void }) {
 
   const detect = async (e: FormEvent) => {
     e.preventDefault();
-    if (tile === "outlookweb") {
-      onClose();
-      return openWebmail({ email, name, variant });
-    }
     setErr("");
     setBusy(true);
     try {
@@ -246,21 +238,20 @@ function AddMailbox({ onClose }: { onClose: () => void }) {
     <Modal open onClose={onClose} title={t("mailboxes.add")}>
       {step === "pick" && (
         <div className="grid grid-cols-2 gap-2.5">
-          {TILES.filter((x) => x.key !== "outlookweb" || webmail).map((x) => (
+          {TILES.map((x) => (
             <button
               key={x.key}
               onClick={() => {
                 setTile(x.key);
                 setStep(x.key === "disposable" ? "disposable" : "address");
               }}
-              className={cn("flex flex-col items-start gap-2 rounded-2xl border border-line bg-surface-2 p-3.5 text-left hover:border-accent", x.key.startsWith("outlook") && "col-span-2")}
+              className={cn("flex flex-col items-start gap-2 rounded-2xl border border-line bg-surface-2 p-3.5 text-left hover:border-accent", x.key === "outlook" && "col-span-2")}
             >
               <span className="inline-flex size-10 items-center justify-center rounded-xl text-[17px] font-bold text-white" style={{ background: x.color }}>
-                {x.key === "imap" ? <AtSign className="size-5" /> : x.key === "disposable" ? <Trash2 className="size-5" /> : x.key === "outlookweb" ? <AppWindow className="size-5" /> : x.name[0]}
+                {x.key === "imap" ? <AtSign className="size-5" /> : x.key === "disposable" ? <Trash2 className="size-5" /> : x.name[0]}
               </span>
-              <span className="text-[14.5px] font-semibold">{x.key === "imap" ? t("mailboxes.other") : x.key === "disposable" ? t("mailboxes.disposable") : x.key === "outlookweb" ? t("webmail.tile") : x.name}</span>
+              <span className="text-[14.5px] font-semibold">{x.key === "imap" ? t("mailboxes.other") : x.key === "disposable" ? t("mailboxes.disposable") : x.name}</span>
               {x.key === "disposable" && <span className="-mt-1.5 text-[12px] text-subtle">{t("mailboxes.disposableHint")}</span>}
-              {x.key === "outlookweb" && <span className="-mt-1.5 text-[12px] text-subtle">{t("webmail.tileHint")}</span>}
             </button>
           ))}
         </div>
@@ -268,31 +259,6 @@ function AddMailbox({ onClose }: { onClose: () => void }) {
 
       {step === "address" && (
         <form onSubmit={detect} className="space-y-4">
-          {tile === "outlookweb" && (
-            <>
-              <Field label={t("webmail.kindLabel")}>
-                {() => (
-                  <div className="grid grid-cols-2 gap-2">
-                    {(["private", "work"] as const).map((v) => (
-                      <button
-                        key={v}
-                        type="button"
-                        onClick={() => setVariant(v)}
-                        className={cn(
-                          "rounded-xl border px-3 py-2.5 text-left text-[13.5px]",
-                          variant === v ? "border-accent bg-accent/10 text-fg" : "border-line bg-surface-2 text-muted hover:border-accent",
-                        )}
-                      >
-                        <span className="block font-semibold">{t(v === "private" ? "webmail.kindPrivate" : "webmail.kindWork")}</span>
-                        <span className="mt-0.5 block text-[12px] text-subtle">{t(v === "private" ? "webmail.kindPrivateHint" : "webmail.kindWorkHint")}</span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </Field>
-              <Notice>{t(variant === "work" ? "webmail.introWork" : "webmail.intro")}</Notice>
-            </>
-          )}
           <Field label={t("field.email")} hint={tile === "icloud" ? t("mailboxes.icloudAddressHint") : undefined}>
             {(id) => <Input id={id} type="email" autoFocus required value={email} onChange={(e) => setEmail(e.target.value)} autoCapitalize="none" autoComplete="email" placeholder={`name@${TILES.find((x) => x.key === tile)?.domain || "example.com"}`} />}
           </Field>
@@ -536,8 +502,7 @@ function EditMailbox({ a, onClose }: { a: Account; onClose: () => void }) {
     void invalidateMail(qc);
     onClose();
   };
-  const webmail = a.provider === "outlookweb";
-  const disposable = a.provider === "disposable" || webmail;
+  const disposable = a.provider === "disposable";
   return (
     <Modal open onClose={onClose} title={a.email}>
       {reauth ? (
@@ -557,36 +522,6 @@ function EditMailbox({ a, onClose }: { a: Account; onClose: () => void }) {
             />
           )}
           {a.state === "error" && <Notice tone="danger">{errorMessage(t, { code: a.error })}</Notice>}
-          {webmail && (
-            <div className="space-y-2">
-              <p className="text-[13.5px] text-muted">{t("webmail.about")}</p>
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  icon={<AppWindow className="size-4" />}
-                  onClick={() => {
-                    onClose();
-                    openWebmail({ accountId: a.id, email: a.email });
-                  }}
-                >
-                  {t("webmail.open")}
-                </Button>
-                <Button
-                  variant="ghost"
-                  icon={<Copy className="size-4" />}
-                  onClick={async () => {
-                    try {
-                      await navigator.clipboard.writeText(JSON.stringify(await api(`/mail/accounts/${a.id}/webmail-diagnosis`)));
-                      toast({ text: t("webmail.diagnosisCopied") });
-                    } catch (x) {
-                      setErr(errorMessage(t, x));
-                    }
-                  }}
-                >
-                  {t("webmail.diagnosis")}
-                </Button>
-              </div>
-            </div>
-          )}
           {tab === "general" && (
             <>
               <Field label={t("mailboxes.senderName")}>{(id) => <Input id={id} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />}</Field>

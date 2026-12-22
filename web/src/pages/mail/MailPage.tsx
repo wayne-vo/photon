@@ -1,4 +1,3 @@
-import { replyInWebmail } from "@/lib/webmail";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
@@ -286,13 +285,12 @@ function ListPane({ box, activeId, onOpen, onMenu, menuLabel }: { box: string; a
   };
   const answer = async (m: MessageSummary, kind: "reply" | "all" | "forward") => {
     if (!accounts.data) return;
-    if (kind !== "forward" && replyInWebmail(accounts.data, m.accountId)) return;
     const b = await api<MessageBody>(`/mail/messages/${m.id}`).catch(() => null);
     if (!b) return;
     openCompose(kind === "forward" ? forwardFrom(b, accounts.data, t, locale) : replyFrom(b, accounts.data, kind === "all", t, locale));
   };
   const claudeReply = async (m: MessageSummary) => {
-    if (!accounts.data || replyInWebmail(accounts.data, m.accountId)) return;
+    if (!accounts.data) return;
     const b = await api<MessageBody>(`/mail/messages/${m.id}`).catch(() => null);
     if (b) openCompose({ ...replyFrom(b, accounts.data, false, t, locale), ai: {} });
   };
