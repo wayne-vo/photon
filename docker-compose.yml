@@ -30,13 +30,13 @@ services:
   #   container_name: photon-browser
   #   restart: unless-stopped
   #   init: true
-  #   # --disable-dev-shm-usage writes shared memory to /tmp instead of the tiny default /dev/shm; without it a heavy
-  #   # page – above all Microsoft 365 / Office 365 (business) web mail – crashes the browser tab while it loads.
-  #   # Keep the two remote-debugging flags: they are the image's default command and expose the port Photon connects to.
-  #   command: ["--remote-debugging-address=0.0.0.0", "--remote-debugging-port=9222", "--disable-dev-shm-usage"]
+  #   # The image's entrypoint already starts headless-shell on the debugging port Photon connects to; these flags are
+  #   # appended to it. --disable-dev-shm-usage writes shared memory to /tmp instead of the tiny default /dev/shm. The
+  #   # three graphics flags switch WebGL/GPU off: the image forces software GL (SwiftShader), which segfaults while
+  #   # heavy Microsoft 365 / Office 365 (business) web mail runs its WebGL fingerprinting – and the reader needs none
+  #   # of it. Without them the tab crashes mid-load ("the connection to the browser on the server ended").
+  #   command: ["--disable-dev-shm-usage", "--disable-gpu", "--disable-software-rasterizer", "--disable-3d-apis"]
   #   shm_size: 1g
-  #   # Business (Microsoft 365) web mail needs much more memory than Outlook.com. Too little and the tab is OOM-killed
-  #   # mid-load ("the connection to the browser on the server ended"). Raise further if several mailboxes open at once.
   #   mem_limit: 3000m
 
 volumes:
