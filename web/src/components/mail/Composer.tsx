@@ -154,7 +154,7 @@ function Toolbar({ exec }: { exec: (cmd: string, arg?: string) => void }) {
 
 function senders(accounts: Account[]) {
   return accounts
-    .filter((a) => a.enabled && a.provider !== "disposable")
+    .filter((a) => a.enabled && a.provider !== "disposable" && a.provider !== "outlookweb")
     .flatMap((a) => a.identities.map((i) => ({ accountId: a.id, email: i.email, name: i.name || a.name, isDefault: i.isDefault, color: a.color, label: accountName(a, accounts) })));
 }
 

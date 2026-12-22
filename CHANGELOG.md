@@ -5,6 +5,10 @@ All notable changes to Photon. Versions follow [Semantic Versioning](https://sem
 
 ## [Unreleased]
 
+### Added
+- Experimental: Outlook.com through a browser on the server. An optional Chromium container opens the Outlook website, you
+  sign in there on a live picture inside Photon, and Photon shows the inbox like any other mailbox (reading only).
+
 ### Fixed
 - Microsoft sign-in: Photon now says that IMAP has to be switched on at Outlook.com first, checks sending as well when
   connecting (Microsoft blocks it for many new personal accounts) and uses Microsoft's server for personal accounts.

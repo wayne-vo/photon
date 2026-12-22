@@ -119,7 +119,7 @@ function Editor({ initial, onClose }: { initial: RuleDraft; onClose: () => void 
       <Toggle checked={!!on} onChange={change} />
     </label>
   );
-  const accountList = (accounts.data ?? []).filter((a) => a.provider !== "disposable");
+  const accountList = (accounts.data ?? []).filter((a) => a.provider !== "disposable" && a.provider !== "outlookweb");
   return (
     <Modal open onClose={onClose} title={initial.id ? t("rules.edit") : t("rules.new")}>
       <form

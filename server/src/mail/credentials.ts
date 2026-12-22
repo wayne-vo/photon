@@ -3,7 +3,21 @@
 import { decrypt, encrypt } from "../crypto.js";
 import { run } from "../db.js";
 
-export type Secret = { kind: "password"; password: string } | { kind: "microsoft"; tenant: string; refresh: string };
+/** Cookies of the server browser (webmail.ts). */
+export interface WebCookie {
+  name: string;
+  value: string;
+  domain: string;
+  path: string;
+  expires?: number;
+  httpOnly: boolean;
+  secure: boolean;
+  sameSite?: string;
+}
+export type Secret =
+  | { kind: "password"; password: string }
+  | { kind: "microsoft"; tenant: string; refresh: string }
+  | { kind: "webmail"; cookies: WebCookie[] };
 
 export interface AccountRow {
   id: number;
@@ -134,6 +148,7 @@ async function msAccessToken(a: AccountRow, s: Extract<Secret, { kind: "microsof
 export async function imapAuth(a: AccountRow) {
   const s = readSecret(a);
   if (s.kind === "microsoft") return { user: a.username, accessToken: await msAccessToken(a, s) };
+  if (s.kind === "webmail") throw new MailError("webmail_readonly", 409);
   return { user: a.username, pass: s.password };
 }
 
@@ -141,6 +156,7 @@ export async function imapAuth(a: AccountRow) {
 export async function smtpAuth(a: AccountRow) {
   const s = readSecret(a);
   if (s.kind === "microsoft") return { type: "OAuth2" as const, user: a.username, accessToken: await msAccessToken(a, s) };
+  if (s.kind === "webmail") throw new MailError("webmail_readonly", 409);
   return { user: a.username, pass: s.password };
 }
 

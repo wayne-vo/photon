@@ -137,7 +137,7 @@ function DraftCard({ d }: { d: DraftPart }) {
         return openCompose({ ...r, ...(d.to.length ? { to: d.to.map(parse) } : {}), html: `${html}${r.html ?? ""}` });
       }
     }
-    const a = accounts.data?.find((x) => x.enabled && x.provider !== "disposable");
+    const a = accounts.data?.find((x) => x.enabled && x.provider !== "disposable" && x.provider !== "outlookweb");
     openCompose({ to: d.to.map(parse), cc: d.cc.map(parse), subject: d.subject, html: `${html}${signatureHtml(a)}`, accountId: a?.id });
   };
   return (

@@ -19,8 +19,19 @@ services:
       # The address users open Photon at, e.g. https://mail.example.com (needed for passkeys and push)
       PUBLIC_URL: ${PUBLIC_URL:-}
       TZ: ${TZ:-Europe/Berlin}
+      # Optional: Outlook.com through a browser on the server (experimental), needs the service "browser" below.
+      # PHOTON_BROWSER_URL: http://browser:9222
     volumes:
       - photon-data:/data
+
+  # Optional, see PHOTON_BROWSER_URL. Never publish its port: whoever reaches it controls the browser.
+  # browser:
+  #   image: chromedp/headless-shell:stable
+  #   container_name: photon-browser
+  #   restart: unless-stopped
+  #   init: true
+  #   shm_size: 512m
+  #   mem_limit: 1500m
 
 volumes:
   photon-data:

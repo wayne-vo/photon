@@ -36,7 +36,7 @@ export interface Account {
   smtpPort: number;
   smtpTls: boolean;
   username: string;
-  auth: "password" | "microsoft";
+  auth: "password" | "microsoft" | "webmail";
   aliases: boolean;
   identities: Identity[];
   state: "connecting" | "ready" | "error" | "off";
@@ -527,7 +527,7 @@ export function newDraftId() {
 }
 
 const PROVIDER_NAMES: Record<string, string> = {
-  icloud: "iCloud", gmail: "Gmail", outlook: "Outlook", gmx: "GMX", webde: "WEB.DE", tonline: "T-Online", yahoo: "Yahoo",
+  icloud: "iCloud", gmail: "Gmail", outlook: "Outlook", outlookweb: "Outlook", gmx: "GMX", webde: "WEB.DE", tonline: "T-Online", yahoo: "Yahoo",
   ionos: "IONOS", strato: "Strato", posteo: "Posteo", mailbox: "mailbox.org",
 };
 

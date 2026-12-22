@@ -23,12 +23,14 @@ import { UserPlus } from "lucide-react";
 import type { ContactSummary } from "@/lib/dav";
 import { usePaperlessRequest } from "@/lib/paperless";
 import { useViewer } from "@/lib/viewer";
+import { useWebmailRequest } from "@/lib/webmail";
 import { cn } from "./ui";
 import { ErrorBoundary } from "./ErrorBoundary";
 
 
 const AttachmentViewer = lazy(() => import("@/components/mail/AttachmentViewer").then((m) => ({ default: m.AttachmentViewer })));
 const PaperlessHost = lazy(() => import("@/components/Paperless").then((m) => ({ default: m.PaperlessHost })));
+const WebmailHost = lazy(() => import("@/components/mail/WebmailView").then((m) => ({ default: m.WebmailHost })));
 const EventDialog = lazy(() => import("@/pages/calendar/EventDialog").then((m) => ({ default: m.EventDialog })));
 const TaskDialog = lazy(() => import("@/pages/tasks/TaskDialog").then((m) => ({ default: m.TaskDialog })));
 
@@ -39,6 +41,16 @@ function PaperlessGate() {
   return (
     <Suspense fallback={null}>
       <PaperlessHost />
+    </Suspense>
+  );
+}
+
+/** Outlook.com in the browser on the server: loads only when opened. */
+function WebmailGate() {
+  if (!useWebmailRequest()) return null;
+  return (
+    <Suspense fallback={null}>
+      <WebmailHost />
     </Suspense>
   );
 }
@@ -588,6 +600,7 @@ export function Shell() {
       <DialogHost />
       <ViewerGate />
       <PaperlessGate />
+      <WebmailGate />
       <SenderCardHost />
       <PromptHost />
       <IconPickerHost />
