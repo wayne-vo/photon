@@ -7,7 +7,6 @@ import {
   clientIp,
   createSession,
   destroySession,
-  recordFailure,
   toPublicUser,
   type AppEnv,
   type UserRow,
@@ -73,12 +72,10 @@ export const authRoutes = new Hono<AppEnv>()
     const user = db.prepare("SELECT * FROM users WHERE username = ?").get(body.username) as UserRow | undefined;
     if (!user) {
       await burnPasswordCheck(body.password);
-      recordFailure(key);
       throw new HTTPException(401, { message: "invalid_credentials" });
     }
     const ok = await verifyPassword(body.password, user.password_hash);
     if (!ok || user.disabled) {
-      recordFailure(key);
       throw new HTTPException(401, { message: ok ? "account_disabled" : "invalid_credentials" });
     }
     clearFailures(key);
@@ -100,7 +97,6 @@ export const authRoutes = new Hono<AppEnv>()
     checkRateLimit(key);
     const res = await finishAuthentication(c, body.key, body.response as never);
     if (!res.ok) {
-      recordFailure(key);
       throw new HTTPException(401, { message: res.error });
     }
     const user = db.prepare("SELECT * FROM users WHERE id = ?").get(res.userId) as UserRow | undefined;
@@ -121,7 +117,6 @@ export const authRoutes = new Hono<AppEnv>()
     checkRateLimit(key);
     const method = verifySecondFactor(user, body.code);
     if (!method) {
-      recordFailure(key);
       throw new HTTPException(401, { message: "invalid_code" });
     }
     clearFailures(key);

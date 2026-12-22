@@ -1,3 +1,4 @@
+import { dateText } from "@/lib/intl";
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
@@ -51,10 +52,10 @@ export function TaskRow({ t: task, menu }: { t: Todo; menu?: () => MenuItem[] })
     due === null
       ? ""
       : g === "today"
-        ? task.dueAllDay ? t("common.today") : new Date(due).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" })
+        ? task.dueAllDay ? t("common.today") : dateText(new Date(due), locale, { hour: "2-digit", minute: "2-digit" })
         : g === "tomorrow"
           ? t("tasks.tomorrow")
-          : new Date(due).toLocaleDateString(locale, { weekday: g === "week" ? "long" : undefined, day: "numeric", month: g === "week" ? undefined : "short" });
+          : dateText(new Date(due), locale, { weekday: g === "week" ? "long" : undefined, day: "numeric", month: g === "week" ? undefined : "short" });
   return (
     <div className="flex items-center gap-3 border-b border-line px-4 py-2.5 hover:bg-surface-2" {...(menu ? contextMenu(menu) : {})}>
       <button

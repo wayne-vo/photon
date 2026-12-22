@@ -13,6 +13,7 @@ import * as send from "../mail/send.js";
 import * as disposable from "../mail/disposable.js";
 import * as push from "../mail/push.js";
 import { baseDomain, fetchImage, oneClickUnsubscribe, prepareHtml } from "../mail/html.js";
+import { safeFetch } from "../mail/safeFetch.js";
 import { htmlToText } from "../mail/text.js";
 import { searchAddresses } from "./dav.js";
 import * as rules from "../mail/rules.js";
@@ -163,8 +164,9 @@ function publicMessage(m: MessageRow & { vip?: number; n?: number; unread_n?: nu
 }
 
 const notGone = "f.role NOT IN ('trash','junk')";
+/** Written as a list, not per mail: the few open reminders are read once instead of once for every mail. */
 const notSnoozed = (ts: number) =>
-  `NOT EXISTS (SELECT 1 FROM reminders r WHERE r.msgid = m.msgid AND r.account_id = m.account_id AND r.kind = 'snooze' AND r.done = 0 AND r.due_at > ${ts})`;
+  `(m.account_id, m.msgid) NOT IN (SELECT r.account_id, r.msgid FROM reminders r WHERE r.kind = 'snooze' AND r.done = 0 AND r.due_at > ${ts})`;
 
 /** SQL condition for a list ("box"). */
 function boxCondition(box: string): [string, (string | number)[]] {
@@ -261,7 +263,7 @@ function phishingHints(userId: string, m: MessageRow, misleading: { shown: strin
   if (own || !fromDomain) return out;
   const known = one<{ n: number }>("SELECT from_me AS n FROM contacts WHERE user_id = ? AND address = ?", userId, m.from_addr)?.n ?? 0;
   // "PayPal Service <service@paypal.com>" shown as name, sent from somewhere else.
-  const nameAddr = /[a-z0-9._%+-]+@([a-z0-9.-]+\.[a-z]{2,})/i.exec(m.from_name)?.[1];
+  const nameAddr = /[a-z0-9._%+-]+@([a-z0-9.-]+\.[a-z]{2,})/i.exec(m.from_name.slice(0, 300))?.[1];
   if (nameAddr && baseDomain(nameAddr) !== baseDomain(fromDomain)) out.push({ kind: "name_address", detail: `${nameAddr} ≠ ${fromDomain}` });
   const name = m.from_name.toLowerCase();
   const brand = BRANDS.find((b) => new RegExp(`(^|[^a-z])${b}([^a-z]|$)`).test(name));
@@ -364,9 +366,9 @@ async function domainPicture(domain: string) {
         const txt = (await dns.resolveTxt(`default._bimi.${domain}`)).map((r) => r.join("")).find((r) => /v=BIMI1/i.test(r));
         const l = txt ? /l=(https:[^;\s]+)/i.exec(txt)?.[1] : null;
         if (l) {
-          const r = await fetch(l, { signal: AbortSignal.timeout(8000) });
-          const b = Buffer.from(await r.arrayBuffer());
-          if (r.ok && b.length < 64 * 1024 && /<svg/i.test(b.toString("utf8", 0, 2000))) found = { type: "image/svg+xml", data: b };
+          // The address comes from the sender's DNS: public hosts only, and never more than a logo's worth of data.
+          const { status, data: b } = await safeFetch(l, { httpsOnly: true, redirects: 3, maxBytes: 64 * 1024, timeoutMs: 8000 });
+          if (status >= 200 && status < 300 && /<svg/i.test(b.toString("utf8", 0, 2000))) found = { type: "image/svg+xml", data: b };
         }
       } catch {
         /* no BIMI */
@@ -722,31 +724,39 @@ export const mailRoutes = new Hono<AppEnv>()
       : [];
     const ts = now();
     // Counters follow the mailbox picked in the sidebar (if any); the list of mailboxes doesn't.
-    const [sc, sp] = accountCondition(c.req.query("account"));
-    const count = (cond: string, p: (string | number)[] = []) =>
-      one<{ n: number }>(
-        `SELECT count(*) AS n FROM messages m JOIN folders f ON f.id = m.folder_id JOIN accounts a ON a.id = m.account_id
-         LEFT JOIN contacts c ON c.user_id = a.user_id AND c.address = m.from_addr WHERE a.user_id = ?${ac}${sc} AND ${cond}`,
-        user.id, ...ap, ...sp, ...p,
-      )?.n ?? 0;
-    const unreadBy = Object.fromEntries(
-      all<{ id: number; n: number }>(
-        `SELECT m.account_id AS id, count(*) AS n FROM messages m JOIN folders f ON f.id = m.folder_id JOIN accounts a ON a.id = m.account_id
-         WHERE a.user_id = ?${ac} AND f.role = 'inbox' AND m.seen = 0 AND ${notSnoozed(ts)} GROUP BY m.account_id`,
-        user.id, ...ap,
-      ).map((r) => [r.id, r.n]),
+    const picked = accountCondition(c.req.query("account"))[1][0];
+    const today = new Date().setHours(0, 0, 0, 0);
+    // All counters in one pass over the narrow index (messages_list), per mailbox.
+    const tally = all<{ id: number; inbox: number; vip: number; flagged: number; drafts: number; today: number }>(
+      `SELECT m.account_id AS id,
+         sum(CASE WHEN f.role = 'inbox' AND m.seen = 0 AND ${notSnoozed(ts)} THEN 1 ELSE 0 END) AS inbox,
+         sum(CASE WHEN f.role = 'inbox' AND m.seen = 0 AND EXISTS (SELECT 1 FROM contacts c WHERE c.user_id = a.user_id AND c.address = m.from_addr AND c.vip = 1) THEN 1 ELSE 0 END) AS vip,
+         sum(CASE WHEN m.flagged = 1 AND ${notGone} THEN 1 ELSE 0 END) AS flagged,
+         sum(CASE WHEN f.role = 'drafts' THEN 1 ELSE 0 END) AS drafts,
+         sum(CASE WHEN f.role = 'inbox' AND m.seen = 0 AND m.date > ? THEN 1 ELSE 0 END) AS today
+       FROM messages m JOIN folders f ON f.id = m.folder_id JOIN accounts a ON a.id = m.account_id
+       WHERE a.user_id = ?${ac} AND (m.seen = 0 OR m.flagged = 1 OR f.role = 'drafts') GROUP BY m.account_id`,
+      today, user.id, ...ap,
     );
+    const snoozed = all<{ id: number; n: number }>(
+      `SELECT m.account_id AS id, count(DISTINCT m.id) AS n FROM reminders r JOIN messages m ON m.msgid = r.msgid AND m.account_id = r.account_id
+       JOIN accounts a ON a.id = m.account_id WHERE a.user_id = ?${ac} AND r.kind = 'snooze' AND r.done = 0 GROUP BY m.account_id`,
+      user.id, ...ap,
+    );
+    const mine = picked ? tally.filter((x) => x.id === picked) : tally;
+    const sum = (k: "inbox" | "vip" | "flagged" | "drafts" | "today") => mine.reduce((n, x) => n + x[k], 0);
+    const unreadBy = Object.fromEntries(tally.filter((x) => x.inbox).map((x) => [x.id, x.inbox]));
     return c.json({
       accounts: accounts.map(publicAccount),
       folders,
       unreadByAccount: unreadBy,
       counts: {
-        inbox: count(`f.role = 'inbox' AND m.seen = 0 AND ${notSnoozed(ts)}`),
-        vip: count(`c.vip = 1 AND m.seen = 0 AND f.role = 'inbox'`),
-        flagged: count(`m.flagged = 1 AND ${notGone}`),
-        drafts: count("f.role = 'drafts'"),
-        snoozed: count("EXISTS (SELECT 1 FROM reminders r WHERE r.msgid = m.msgid AND r.account_id = m.account_id AND r.kind = 'snooze' AND r.done = 0)"),
-        today: count("m.date > ? AND f.role = 'inbox' AND m.seen = 0", [new Date().setHours(0, 0, 0, 0)]),
+        inbox: sum("inbox"),
+        vip: sum("vip"),
+        flagged: sum("flagged"),
+        drafts: sum("drafts"),
+        snoozed: snoozed.reduce((n, x) => n + (picked && x.id !== picked ? 0 : x.n), 0),
+        today: sum("today"),
       },
       outbox: send.outbox(user.id),
     });
@@ -791,23 +801,26 @@ export const mailRoutes = new Hono<AppEnv>()
         ftsParams.push(terms);
       }
     }
-    const base = `SELECT m.*, f.role, f.path, COALESCE(c.vip, 0) AS vip,
-        (SELECT r.due_at FROM reminders r WHERE r.msgid = m.msgid AND r.account_id = m.account_id AND r.kind = 'snooze' AND r.done = 0) AS snoozed_until
-      FROM messages m JOIN folders f ON f.id = m.folder_id JOIN accounts a ON a.id = m.account_id
-      LEFT JOIN contacts c ON c.user_id = a.user_id AND c.address = m.from_addr
-      WHERE a.user_id = ?${ac} AND ${cond}${fts}`;
+    const COLUMNS = `m.*, f.role, f.path, COALESCE(c.vip, 0) AS vip,
+        (SELECT r.due_at FROM reminders r WHERE r.msgid = m.msgid AND r.account_id = m.account_id AND r.kind = 'snooze' AND r.done = 0) AS snoozed_until`;
+    const from = `FROM messages m JOIN folders f ON f.id = m.folder_id JOIN accounts a ON a.id = m.account_id
+      LEFT JOIN contacts c ON c.user_id = a.user_id AND c.address = m.from_addr`;
+    const where = `WHERE a.user_id = ?${ac} AND ${cond}${fts}`;
     const p = [user.id, ...ap, ...params, ...ftsParams];
     let rows: (MessageRow & { vip: number; n?: number; unread_n?: number; flagged_any?: number })[];
     if (threads && !q) {
+      // First the conversations from the narrow index (messages_list), then the full rows of this page only.
+      // `id` belongs to the newest mail: SQLite takes bare columns from the row that holds the max().
       rows = all(
-        `WITH hits AS (${base}),
-         ranked AS (SELECT *, row_number() OVER (PARTITION BY thread ORDER BY date DESC) AS rn, count(*) OVER (PARTITION BY thread) AS n,
-           sum(1 - seen) OVER (PARTITION BY thread) AS unread_n, max(flagged) OVER (PARTITION BY thread) AS flagged_any FROM hits)
-         SELECT * FROM ranked WHERE rn = 1 AND date < ? ORDER BY date DESC LIMIT ?`,
+        `WITH hits AS (SELECT m.id, m.thread, m.date, m.seen, m.flagged ${from} ${where}),
+         top AS (SELECT id, max(date) AS newest, count(*) AS n, sum(1 - seen) AS unread_n, sum(flagged) > 0 AS flagged_any
+           FROM hits GROUP BY thread HAVING max(date) < ? ORDER BY newest DESC LIMIT ?)
+         SELECT ${COLUMNS}, top.n, top.unread_n, top.flagged_any FROM top CROSS JOIN messages m ON m.id = top.id JOIN folders f ON f.id = m.folder_id
+         JOIN accounts a ON a.id = m.account_id LEFT JOIN contacts c ON c.user_id = a.user_id AND c.address = m.from_addr ORDER BY m.date DESC`,
         ...p, before, limit,
       );
     } else {
-      rows = all(`${base} AND m.date < ? ORDER BY m.date DESC LIMIT ?`, ...p, before, limit);
+      rows = all(`SELECT ${COLUMNS} ${from} ${where} AND m.date < ? ORDER BY m.date DESC LIMIT ?`, ...p, before, limit);
     }
     const folder = box.startsWith("folder:") ? one<sync.FolderRow>("SELECT * FROM folders WHERE id = ?", Number(box.split(":")[1])) : undefined;
     return c.json({ messages: rows.map(publicMessage), more: rows.length === limit, complete: folder ? !!folder.complete : true });
@@ -1222,7 +1235,7 @@ export const mailRoutes = new Hono<AppEnv>()
     if (!address) throw new HTTPException(400, { message: "invalid" });
     const stats = one<{ n: number; unread: number; first: number | null; last: number | null }>(
       `SELECT count(*) AS n, sum(CASE WHEN m.seen = 0 THEN 1 ELSE 0 END) AS unread, min(m.date) AS first, max(m.date) AS last
-       FROM messages m JOIN accounts a ON a.id = m.account_id JOIN folders f ON f.id = m.folder_id WHERE a.user_id = ? AND lower(m.from_addr) = ? AND f.role NOT IN ('trash', 'junk')`,
+       FROM messages m JOIN accounts a ON a.id = m.account_id JOIN folders f ON f.id = m.folder_id WHERE a.user_id = ? AND m.from_addr = ? AND f.role NOT IN ('trash', 'junk')`,
       user.id, address,
     )!;
     const sent = one<{ n: number }>(
@@ -1231,7 +1244,7 @@ export const mailRoutes = new Hono<AppEnv>()
     )!;
     const recent = all<{ id: number; subject: string; date: number }>(
       `SELECT m.id, m.subject, m.date FROM messages m JOIN accounts a ON a.id = m.account_id JOIN folders f ON f.id = m.folder_id
-       WHERE a.user_id = ? AND lower(m.from_addr) = ? AND f.role NOT IN ('trash', 'junk') ORDER BY m.date DESC LIMIT 5`,
+       WHERE a.user_id = ? AND m.from_addr = ? AND f.role NOT IN ('trash', 'junk') ORDER BY m.date DESC LIMIT 5`,
       user.id, address,
     );
     const ct = one<{ vip: number; blocked: number; name: string }>("SELECT vip, blocked, name FROM contacts WHERE user_id = ? AND address = ?", user.id, address);
@@ -1262,11 +1275,11 @@ export const mailRoutes = new Hono<AppEnv>()
   .get("/newsletters", (c) => {
     const user = c.get("user");
     const rows = all<{ from_addr: string; from_name: string; n: number; unread: number; last: number; last_id: number; list: number }>(
-      `SELECT lower(m.from_addr) AS from_addr, max(m.from_name) AS from_name, count(*) AS n, sum(CASE WHEN m.seen = 0 THEN 1 ELSE 0 END) AS unread,
+      `SELECT m.from_addr AS from_addr, max(m.from_name) AS from_name, count(*) AS n, sum(CASE WHEN m.seen = 0 THEN 1 ELSE 0 END) AS unread,
               max(m.date) AS last, max(m.id) AS last_id, max(CASE WHEN m.list_info != '' THEN 1 ELSE 0 END) AS list
        FROM messages m JOIN accounts a ON a.id = m.account_id JOIN folders f ON f.id = m.folder_id
        WHERE a.user_id = ? AND f.role NOT IN ('trash', 'junk', 'sent', 'drafts') AND (m.category = 'newsletter' OR m.list_info != '')
-       GROUP BY lower(m.from_addr) ORDER BY last DESC LIMIT 500`,
+       GROUP BY m.from_addr ORDER BY last DESC LIMIT 500`,
       user.id,
     );
     return c.json(rows.map((r) => ({ address: r.from_addr, name: r.from_name, count: r.n, unread: r.unread, last: r.last, lastId: r.last_id, unsubscribe: !!r.list })));
@@ -1283,7 +1296,7 @@ export const mailRoutes = new Hono<AppEnv>()
       for (const a of addrs) {
         const m = one<MessageRow>(
           `SELECT m.*, f.role, f.path FROM messages m JOIN folders f ON f.id = m.folder_id JOIN accounts x ON x.id = m.account_id
-           WHERE x.user_id = ? AND lower(m.from_addr) = ? AND m.list_info != '' ORDER BY m.date DESC LIMIT 1`,
+           WHERE x.user_id = ? AND m.from_addr = ? AND m.list_info != '' ORDER BY m.date DESC LIMIT 1`,
           user.id, a,
         );
         const r = m ? await unsubscribe(user.id, m).catch(() => null) : null;
@@ -1293,7 +1306,7 @@ export const mailRoutes = new Hono<AppEnv>()
     }
     const ids = all<{ id: number }>(
       `SELECT m.id FROM messages m JOIN accounts a ON a.id = m.account_id JOIN folders f ON f.id = m.folder_id
-       WHERE a.user_id = ? AND lower(m.from_addr) IN (${ph}) AND f.role NOT IN ('trash', 'junk', 'sent', 'drafts'${b.action === "archive" ? ", 'archive'" : ""})${b.action === "read" ? " AND m.seen = 0" : ""} LIMIT 5000`,
+       WHERE a.user_id = ? AND m.from_addr IN (${ph}) AND f.role NOT IN ('trash', 'junk', 'sent', 'drafts'${b.action === "archive" ? ", 'archive'" : ""})${b.action === "read" ? " AND m.seen = 0" : ""} LIMIT 5000`,
       user.id, ...addrs,
     ).map((r) => r.id);
     if (!ids.length) return c.json({ ok: true, count: 0 });

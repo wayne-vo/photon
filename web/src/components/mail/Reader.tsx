@@ -1,3 +1,4 @@
+import { dateText } from "@/lib/intl";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { openExternal } from "@/lib/links";
 import { useQueryClient } from "@tanstack/react-query";
@@ -227,7 +228,7 @@ function MessageCard({ summary, expanded, onToggle, onReply }: { summary: Messag
         <SenderAvatar name={m.fromName} address={m.from} className="size-8 text-[12px]" />
         <span className="w-40 shrink-0 truncate text-[14px] font-semibold">{own ? t("mail.me") : m.fromName || m.from}</span>
         <span className="min-w-0 flex-1 truncate text-[13.5px] text-muted">{m.preview}</span>
-        <span className="shrink-0 text-[12.5px] text-subtle">{new Date(m.date).toLocaleDateString(locale, { day: "numeric", month: "short" })}</span>
+        <span className="shrink-0 text-[12.5px] text-subtle">{dateText(new Date(m.date), locale, { day: "numeric", month: "short" })}</span>
       </button>
     );
   }
@@ -271,7 +272,7 @@ function MessageCard({ summary, expanded, onToggle, onReply }: { summary: Messag
               {m.fromName || m.from}
             </button>
             <span className="ml-auto shrink-0 text-[12.5px] text-subtle">
-              {new Date(m.date).toLocaleString(locale, { dateStyle: "medium", timeStyle: "short" })}
+              {dateText(new Date(m.date), locale, { dateStyle: "medium", timeStyle: "short" })}
             </span>
           </div>
           <button onClick={() => setDetails(!details)} className="flex max-w-full items-center gap-1 text-left text-[13px] text-muted">
@@ -630,7 +631,7 @@ export function Reader({
     await api("/mail/snooze", { body: { id: clicked.id, until } });
     void invalidateMail(qc);
     toast({
-      text: t("mail.done.snoozed", { when: new Date(until).toLocaleString(locale, { weekday: "short", hour: "2-digit", minute: "2-digit" }) }),
+      text: t("mail.done.snoozed", { when: dateText(new Date(until), locale, { weekday: "short", hour: "2-digit", minute: "2-digit" }) }),
       action: { label: t("mail.undo"), run: async () => { await api(`/mail/snooze/${clicked.id}`, { method: "DELETE" }); void invalidateMail(qc); } },
     });
   };

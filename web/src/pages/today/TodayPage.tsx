@@ -1,3 +1,4 @@
+import { dateText } from "@/lib/intl";
 import { useMemo, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router";
 import { Cake, CalendarDays, ChevronRight, Inbox, ListTodo, Plus, Sun } from "lucide-react";
@@ -60,7 +61,7 @@ export function TodayPage() {
   const mails = (unread.data?.pages[0]?.messages ?? []).slice(0, 6);
   const hasDav = (sources.data?.sources.length ?? 0) > 0;
 
-  const time = (ms: number) => new Date(ms).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" });
+  const time = (ms: number) => dateText(new Date(ms), locale, { hour: "2-digit", minute: "2-digit" });
   const eventRow = (o: Occurrence, withDay = false) => {
     const live = !o.allDay && o.start <= now && o.end > now;
     const past = !o.allDay && o.end <= now;
@@ -73,7 +74,7 @@ export function TodayPage() {
       >
         <span className="w-1 shrink-0 rounded-full" style={{ background: o.color }} />
         <span className="w-[68px] shrink-0 text-[13px] text-muted tabular-nums">
-          {withDay && <span className="block font-semibold">{new Date(localSpan(o).start).toLocaleDateString(locale, { weekday: "short" })}</span>}
+          {withDay && <span className="block font-semibold">{dateText(new Date(localSpan(o).start), locale, { weekday: "short" })}</span>}
           {o.allDay ? t("cal.allDayShort") : time(o.start)}
         </span>
         <span className="min-w-0 flex-1">
@@ -90,7 +91,7 @@ export function TodayPage() {
   return (
     <div className="mx-auto w-full max-w-5xl min-w-0 px-1 pb-28 md:pb-10">
       <header className="mb-5 min-w-0 px-1 animate-rise-in">
-        <p className="text-[14px] font-semibold text-muted">{new Date().toLocaleDateString(locale, { weekday: "long", day: "numeric", month: "long" })}</p>
+        <p className="text-[14px] font-semibold text-muted">{dateText(new Date(), locale, { weekday: "long", day: "numeric", month: "long" })}</p>
         <h1 className="font-display text-[28px] leading-tight font-extrabold tracking-tight break-words md:text-[34px]">
           {greeting}, {name}
         </h1>
@@ -143,7 +144,7 @@ export function TodayPage() {
                   <Cake className="size-4 shrink-0 text-[#db2777]" />
                   <span className="min-w-0 flex-1 truncate text-[15px] font-semibold">{o.summary}</span>
                   <span className={cn("shrink-0 text-[13px]", sameDay(localSpan(o).start, now) ? "font-bold text-[#db2777]" : "text-muted")}>
-                    {sameDay(localSpan(o).start, now) ? t("common.today") : new Date(localSpan(o).start).toLocaleDateString(locale, { weekday: "short", day: "numeric", month: "short" })}
+                    {sameDay(localSpan(o).start, now) ? t("common.today") : dateText(new Date(localSpan(o).start), locale, { weekday: "short", day: "numeric", month: "short" })}
                   </span>
                 </button>
               ))}

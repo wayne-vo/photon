@@ -10,13 +10,15 @@ Intersphere (wayne-vo/intersphere); the mail ideas come from Stephan Baartz's "P
   - `totp.ts` / `twofactor.ts` – TOTP 2FA, recovery codes, login challenges; `cli.ts reset-2fa <user>` / `reset-password <user>` / `list-users` for lockouts.
   - `passkeys.ts` – WebAuthn (Face ID / Touch ID / security keys) via @simplewebauthn; relying party from `PUBLIC_URL`.
   - `auth.ts` – cookie sessions (hashed tokens), `requireUser` / `requireAdmin`, CSRF via mandatory `x-photon: 1` header on non-GET requests.
+  - `delivery.ts` – `clientIp` (last X-Forwarded-For entry only, never the first: clients can make that up), `compressJson`, `pagePolicy` (CSP of the app page: scripts by file or by the hash of the inline snippet in `index.html`, so new inline scripts work, `eval` and foreign scripts don't). Built files are stored as .br/.gz too (`web/scripts/precompress.mjs`).
   - `routes/` – `auth`, `me`, `admin` (users), `avatars`, `mail` (everything under `/api/mail`).
   - `mail/` – the mail engine (adapted from Post):
     - `sync.ts` – per mailbox one working IMAP connection (a queue: one job at a time, folder locks) and one IDLE connection on the inbox for push. Caches folders, headers, previews (first 3 KB of the text part), bodies on first open, FTS index `message_search`. Events (`events`, `emit`) feed `/api/mail/events` (SSE) and push. Mails without IMAP (disposable addresses) hook in through `foreign`.
     - `credentials.ts` – encrypted secret per mailbox: password, or Microsoft OAuth (device code with Thunderbird's public client id; refresh token stored, access token in memory).
     - `providers.ts` – known providers, MX detection for own domains, Thunderbird autoconfig.
     - `send.ts` – outbox with undo window and "send later" (worker every 3 s), uploads in `/data/uploads`, files sent mail into "Sent" unless the provider does (`accounts.saves_sent`, learnt on first send), follow-up reminders.
-    - `html.ts` – HTML sanitising for the sandboxed iframe, cid → part URLs, remote images through `/api/mail/image` (public IPs only, no SVG), tracking pixels removed.
+    - `safeFetch.ts` – every request to an address a stranger chose (pictures, BIMI logos, unsubscribe links) goes through it: public IPs only, checked while connecting (DNS rebinding), size and time limits. Never use plain `fetch` for those.
+    - `html.ts` – HTML sanitising for the sandboxed iframe with htmlparser2 (no regexes over whole mails: a crafted 200 KB mail froze the server for 15 s that way; `server/test/html.test.ts` guards it), cid → part URLs, remote images through `/api/mail/image` (public IPs only, no SVG), tracking pixels removed.
     - `disposable.ts` – mail.tm addresses (receive only).
   - `dav/` – contacts and calendars: `sync.ts` (tsdav client per source, copy in `dav_*` tables refreshed when the ctag changes, every 5 min; writes go to the server first), `vcard.ts` (own vCard reader/writer that keeps unknown lines), `ical.ts` (ical.js: events, repeats, EXDATE, times as UTC ms, all-day as UTC midnight). Tasks are VTODO objects in CalDAV lists (`dav_todos`; tsdav must be given `ALL_OBJECTS` filters, it asks for VEVENT only by default). Birthdays are generated from `dav_contacts.birthday` (`/dav/events?birthdays=1`), not stored. Routes under `/api/dav`. iCloud sources can reuse an iCloud mailbox's app password (`dav_sources.account_id`). Changes emit `dav` on the mail SSE stream.
   - Invitations: `text/calendar` parts or .ics attachments of a mail are parsed on open (`invite` in `/mail/messages/:id`); `POST /mail/messages/:id/invite` stores the event (my PARTSTAT set) and sends METHOD:REPLY to the organizer through the outbox (`icalEvent`).
@@ -103,7 +105,9 @@ Intersphere (wayne-vo/intersphere); the mail ideas come from Stephan Baartz's "P
   for rename/confirm dialogs. New features: decide what their right-click menu offers.
 - Mailbox credentials are per user, encrypted with `PHOTON_SECRET` (`crypto.ts`). Never return them to the client.
 - No personal addresses or hosts in the repo – everything is configured in the app (anyone can self-host it).
-- Check: `npm run typecheck && npm run build`.
+- Dates and numbers in lists: `dateText` / `numberText` (`lib/intl.ts`), not `toLocaleDateString`.
+- Lists and counters read the narrow index `messages_list` first and only then the full rows of one page; new conditions should use its columns. `syncMessages` tells open apps only when something changed (`changed`).
+- Check: `npm run typecheck && npm run build && npm test -w server`.
 
 ## Workflow
 - Work on a branch, open a PR, and merge it directly (squash) – the owner wants PRs merged without asking.

@@ -1,3 +1,4 @@
+import { dateText } from "@/lib/intl";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useNavigate } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -88,7 +89,7 @@ function CardView({ c }: { c: NonNullable<Card> }) {
           <div><div className="text-[16px] font-bold">{d.received}</div><div className="text-[11px] text-subtle">{t("sender.received")}</div></div>
           <div><div className="text-[16px] font-bold">{d.sent}</div><div className="text-[11px] text-subtle">{t("sender.sent")}</div></div>
           <div>
-            <div className="text-[13px] leading-6 font-bold">{d.first ? new Date(d.first).toLocaleDateString(locale, { month: "short", year: "numeric" }) : "–"}</div>
+            <div className="text-[13px] leading-6 font-bold">{d.first ? dateText(new Date(d.first), locale, { month: "short", year: "numeric" }) : "–"}</div>
             <div className="text-[11px] text-subtle">{t("sender.since")}</div>
           </div>
         </div>
@@ -122,7 +123,7 @@ function CardView({ c }: { c: NonNullable<Card> }) {
             <button key={r.id} onClick={() => go(boxPath("inbox", r.id))} className="flex w-full items-center gap-2 rounded-lg px-1 py-1.5 text-left hover:bg-surface-2">
               <Mail className="size-3.5 shrink-0 text-subtle" />
               <span className="min-w-0 flex-1 truncate text-[13px]">{r.subject || t("mail.noSubject")}</span>
-              <span className="shrink-0 text-[11.5px] text-subtle">{new Date(r.date).toLocaleDateString(locale, { day: "numeric", month: "short" })}</span>
+              <span className="shrink-0 text-[11.5px] text-subtle">{dateText(new Date(r.date), locale, { day: "numeric", month: "short" })}</span>
             </button>
           ))}
         </div>

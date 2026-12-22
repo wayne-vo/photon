@@ -1,3 +1,4 @@
+import { dateText, numberText } from "./intl";
 import type { Locale } from "./api";
 
 export function formatBytes(bytes: number, locale: Locale) {
@@ -10,11 +11,11 @@ export function formatBytes(bytes: number, locale: Locale) {
     i++;
   }
   const digits = v >= 100 || i === 0 ? 0 : 1;
-  return `${v.toLocaleString(locale, { maximumFractionDigits: digits, minimumFractionDigits: 0 })} ${units[i]}`;
+  return `${numberText(v, locale, { maximumFractionDigits: digits, minimumFractionDigits: 0 })} ${units[i]}`;
 }
 
 export function formatNumber(n: number, locale: Locale) {
-  return n.toLocaleString(locale);
+  return numberText(n, locale);
 }
 
 export function formatRelative(ts: number, locale: Locale) {
@@ -32,7 +33,7 @@ export function formatRelative(ts: number, locale: Locale) {
 /** Compact date + time: "Heute, 23:11", "Gestern, 23:11", "14. Dez., 23:11", older years with the year. */
 export function formatShortDateTime(ts: number, locale: Locale, now = new Date()) {
   const d = new Date(ts);
-  const time = d.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" });
+  const time = dateText(d, locale, { hour: "2-digit", minute: "2-digit" });
   const startOf = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
   const days = Math.round((startOf(now) - startOf(d)) / 86_400_000);
   let day: string;
@@ -40,9 +41,9 @@ export function formatShortDateTime(ts: number, locale: Locale, now = new Date()
     const rel = new Intl.RelativeTimeFormat(locale, { numeric: "auto" }).format(-days, "day");
     day = rel.charAt(0).toLocaleUpperCase(locale) + rel.slice(1);
   } else if (d.getFullYear() === now.getFullYear()) {
-    day = d.toLocaleDateString(locale, { day: "numeric", month: "short" });
+    day = dateText(d, locale, { day: "numeric", month: "short" });
   } else {
-    day = d.toLocaleDateString(locale, { day: "numeric", month: "short", year: "numeric" });
+    day = dateText(d, locale, { day: "numeric", month: "short", year: "numeric" });
   }
   return `${day}, ${time}`;
 }
