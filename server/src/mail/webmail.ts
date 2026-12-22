@@ -72,7 +72,7 @@ function connect(): Promise<Cdp> {
   return browser;
 }
 
-function mayOpen(raw: string, main: boolean, home: URL) {
+function mayOpen(raw: string, main: boolean, home: URL, anyHost: boolean) {
   let u: URL;
   try {
     u = new URL(raw);
@@ -85,7 +85,10 @@ function mayOpen(raw: string, main: boolean, home: URL) {
   const h = u.hostname.replace(/^\[|\]$/g, "");
   // Frames inside the page (e.g. "I'm not a robot") may come from elsewhere, but never from the home network.
   if (net.isIP(h) || !h.includes(".") || /\.(local|lan|home|internal|localhost|arpa)$/i.test(h)) return false;
-  return !main || HOSTS.some((d) => h === d || h.endsWith("." + d));
+  // The main page is kept on Microsoft's own hosts – except for work/school mailboxes, whose Microsoft 365 tenant may
+  // hand sign-in over to the company's own identity provider on any host (federation / SSO). The home-network block
+  // above still holds, which is the part that matters for a self-hosted server.
+  return !main || anyHost || HOSTS.some((d) => h === d || h.endsWith("." + d));
 }
 
 export interface Frame {
@@ -133,9 +136,13 @@ class Page {
   private density = 1;
   private lastPicture = "";
   readonly home: URL;
+  // Work/school accounts may sign in through a company identity provider on a non-Microsoft host; the main page is then
+  // allowed to go anywhere public (still never into the home network). Private Outlook.com stays on Microsoft hosts.
+  readonly anyHost: boolean;
 
   constructor(public userId: string, public accountId: number | null, public email: string, public name = "", public base = LIVE) {
     this.home = new URL(base);
+    this.anyHost = base === OFFICE;
   }
 
   static async start(p: Page, cookies: WebCookie[], size?: { width: number; height: number }) {
@@ -199,7 +206,7 @@ class Page {
   get atSignIn() {
     try {
       const u = new URL(this.url);
-      return u.host !== this.home.host && HOSTS.some((d) => u.hostname === d || u.hostname.endsWith("." + d));
+      return u.host !== this.home.host && (this.anyHost || HOSTS.some((d) => u.hostname === d || u.hostname.endsWith("." + d)));
     } catch {
       return false;
     }
@@ -208,7 +215,7 @@ class Page {
   private event(method: string, p: Params) {
     if (method === "Fetch.requestPaused") {
       const url = (p.request as { url: string }).url;
-      const ok = mayOpen(url, p.frameId === this.target, this.home);
+      const ok = mayOpen(url, p.frameId === this.target, this.home, this.anyHost);
       void this.cmd(ok ? "Fetch.continueRequest" : "Fetch.failRequest", { requestId: p.requestId, ...(ok ? {} : { errorReason: "Aborted" }) }).catch(() => undefined);
     } else if (method === "Page.frameNavigated") {
       const f = p.frame as { id: string; parentId?: string; url: string };
