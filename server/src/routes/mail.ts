@@ -7,7 +7,7 @@ import crypto from "node:crypto";
 import { requireUser, type AppEnv } from "../auth.js";
 import { all, now, one, run, tx } from "../db.js";
 import { MailError, msPoll, msStart, readSecret, rememberToken, sealSecret, forget, type AccountRow, type Secret } from "../mail/credentials.js";
-import { detect, PROVIDERS } from "../mail/providers.js";
+import { detect, OUTLOOK_PERSONAL_SMTP, PROVIDERS } from "../mail/providers.js";
 import * as sync from "../mail/sync.js";
 import * as send from "../mail/send.js";
 import * as disposable from "../mail/disposable.js";
@@ -554,26 +554,36 @@ export const mailRoutes = new Hono<AppEnv>()
       mailError(e);
     }
     if (r.waiting) return c.json({ waiting: true });
+    const p = PROVIDERS.outlook;
+    const smtp = r.secret.kind === "microsoft" && r.secret.tenant === "consumers" ? OUTLOOK_PERSONAL_SMTP : p.smtp;
+    // Sending can be blocked although receiving works: the mailbox is connected anyway, the app says what does not work.
+    const sendCheck = async () => {
+      const s = await send.testSmtp({ host: smtp[0], port: smtp[1], tls: !!smtp[2], user: r.username, accessToken: r.token });
+      return s.ok ? undefined : s.error;
+    };
     if (b.accountId) {
       // Renew the sign-in of an existing mailbox.
       const a = myAccount(user.id, b.accountId);
-      run("UPDATE accounts SET secret_enc = ?, username = ? WHERE id = ?", sealSecret(r.secret), r.username, a.id);
+      run(
+        "UPDATE accounts SET secret_enc = ?, username = ?, smtp_host = ?, smtp_port = ?, smtp_tls = ? WHERE id = ?",
+        sealSecret(r.secret), r.username, smtp[0], smtp[1], smtp[2], a.id,
+      );
       forget(a.id);
       rememberToken(a.id, r.token, r.until);
       sync.startAccount(a.id);
-      return c.json({ waiting: false, account: publicAccount(myAccount(user.id, a.id)) });
+      return c.json({ waiting: false, account: publicAccount(myAccount(user.id, a.id)), sendError: await sendCheck() });
     }
-    const p = PROVIDERS.outlook;
     const imap = await sync.testImap({ host: p.imap[0], port: p.imap[1], tls: !!p.imap[2], user: r.username, accessToken: r.token });
-    if (!imap.ok) return c.json({ error: imap.error, stage: "imap", detail: imap.detail }, 400);
+    // The sign-in itself just worked, so a refusal here means IMAP is off for this mailbox (the default at Outlook.com).
+    if (!imap.ok) return c.json({ error: imap.error === "mail_auth" ? "ms_imap_off" : imap.error, stage: "imap", detail: imap.detail }, 400);
     const id = insertAccount(user.id, {
       email: b.email, name: b.name, label: b.label, color: p.color, provider: "outlook", area: b.area,
-      imapHost: p.imap[0], imapPort: p.imap[1], imapTls: !!p.imap[2], smtpHost: p.smtp[0], smtpPort: p.smtp[1], smtpTls: !!p.smtp[2],
+      imapHost: p.imap[0], imapPort: p.imap[1], imapTls: !!p.imap[2], smtpHost: smtp[0], smtpPort: smtp[1], smtpTls: !!smtp[2],
       username: r.username, secret: r.secret, savesSent: 1,
     });
     rememberToken(id, r.token, r.until);
     sync.startAccount(id);
-    return c.json({ waiting: false, account: publicAccount(myAccount(user.id, id)) });
+    return c.json({ waiting: false, account: publicAccount(myAccount(user.id, id)), sendError: await sendCheck() });
   })
 
   .post("/accounts/disposable", async (c) => {

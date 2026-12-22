@@ -31,6 +31,9 @@ export const PROVIDERS: Record<string, Provider> = {
   mailbox: { name: "mailbox.org", imap: ["imap.mailbox.org", 993, 1], smtp: ["smtp.mailbox.org", 465, 1], color: "#0f7fd2" },
 };
 
+/** Personal Microsoft accounts send through their own server, Microsoft 365 keeps the one of the provider above. */
+export const OUTLOOK_PERSONAL_SMTP: Server = ["smtp-mail.outlook.com", 587, 0];
+
 const DOMAINS: Record<string, string> = {
   "icloud.com": "icloud", "me.com": "icloud", "mac.com": "icloud", "gmail.com": "gmail", "googlemail.com": "gmail",
   "outlook.com": "outlook", "outlook.de": "outlook", "hotmail.com": "outlook", "hotmail.de": "outlook", "live.com": "outlook",
