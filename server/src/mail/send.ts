@@ -197,7 +197,6 @@ export function enqueue(userId: string, d: Outgoing, sendAt: number) {
   const a = one<AccountRow>("SELECT * FROM accounts WHERE id = ? AND user_id = ?", d.accountId, userId);
   if (!a) throw new MailError("not_found", 404);
   if (a.provider === "disposable") throw new MailError("cannot_send_from_disposable", 400);
-  if (a.provider === "outlookweb") throw new MailError("cannot_send_from_webmail", 400);
   if (![...(d.to || []), ...(d.cc || []), ...(d.bcc || [])].length) throw new MailError("no_recipient", 400);
   const domain = senderFor(a, d.from).address.split("@")[1] || "photon.local";
   d.msgid = `<${crypto.randomUUID()}@${domain}>`;

@@ -142,7 +142,6 @@ Settings → Users. Put Photon behind HTTPS – passkeys and push notifications 
 | `PHOTON_PORT` | Host port (compose file only), default `3000`. |
 | `PHOTON_TZ` | Time zone for calendar times without one ("floating"), default `Europe/Berlin`. |
 | `PHOTON_ANTHROPIC_KEY` | Optional. An Anthropic API key for every user who hasn't entered their own (Settings → Claude). |
-| `PHOTON_BROWSER_URL` | Optional, experimental. Address of a Chromium container for Outlook.com through the server browser, e.g. `http://browser:9222` (see below). |
 
 All data lives in the volume `/data` (`photon.db`) – back it up.
 
@@ -157,19 +156,6 @@ Photon streams live updates (Server-Sent Events). With nginx / Nginx Proxy Manag
 proxy_buffering off;
 client_max_body_size 50m;
 ```
-
-</details>
-
-<details>
-<summary><b>Outlook.com through a browser on the server (experimental)</b></summary>
-
-For personal Outlook.com mailboxes that can't be connected with the Microsoft sign-in. A separate Chromium container opens
-the Outlook website, you sign in there yourself on a live picture inside Photon, and Photon reads the inbox from the page
-every five minutes. Reading only; replying, deleting and attachments happen on the live page. It can stop working whenever
-Microsoft changes the site, and Microsoft may ask you to sign in again. Prefer "Outlook · Microsoft 365" where it works.
-
-Uncomment the `browser` service and `PHOTON_BROWSER_URL` in `docker-compose.yml` (about 1 GB of memory), then
-Settings → Mailboxes → "Outlook.com through the server browser". Never publish the browser's port.
 
 </details>
 
