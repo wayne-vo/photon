@@ -522,6 +522,9 @@ const migrations: string[] = [
   CREATE INDEX messages_list ON messages(folder_id, date DESC, account_id, seen, flagged, thread, msgid, from_addr, category, has_attachments);
   DROP INDEX messages_date;
   `,
+  // A mailbox can have several folders for the same thing ("Sent", "Sent Messages", "Gesendete Elemente", left behind by
+  // other apps): the main one gets new mails, the lists show them together.
+  `ALTER TABLE folders ADD COLUMN main INTEGER NOT NULL DEFAULT 0;`,
 ];
 
 function migrate() {

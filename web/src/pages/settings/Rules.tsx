@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowDown, ArrowUp, Copy, Filter, Pencil, Play, Plus, Trash2, X } from "lucide-react";
 import { api } from "@/lib/api";
 import { errorMessage, useT, type MessageKey } from "@/lib/i18n";
-import { accountName, invalidateMail, useAccounts, useOverview } from "@/lib/mail";
+import { mergeRoles, accountName, invalidateMail, useAccounts, useOverview } from "@/lib/mail";
 import { folderName } from "@/components/mail/MailboxNav";
 import { usePaperless } from "@/lib/paperless";
 import { contextMenu, type MenuItem } from "@/components/Menu";
@@ -89,7 +89,9 @@ function Editor({ initial, onClose }: { initial: RuleDraft; onClose: () => void 
   const [r, setR] = useState<RuleDraft>(initial);
   const [runNow, setRunNow] = useState(!initial.id);
   const [busy, setBusy] = useState(false);
-  const folders = (overview.data?.folders ?? []).filter((f) => f.selectable && !["all", "flagged", "important", "drafts", "sent"].includes(f.role) && (!r.accountId || f.accountId === r.accountId));
+  // One entry per role; a rule saved with another folder of that role keeps showing it.
+  const merged = new Set(mergeRoles(overview.data?.folders ?? []).map((f) => f.id));
+  const folders = (overview.data?.folders ?? []).filter((f) => (merged.has(f.id) || f.id === r.actions.move) && f.selectable && !["all", "flagged", "important", "drafts", "sent"].includes(f.role) && (!r.accountId || f.accountId === r.accountId));
   const set = (p: Partial<RuleDraft>) => setR((o) => ({ ...o, ...p }));
   const paperlessOn = !!usePaperless().data?.configured || !!r.actions.paperless;
   const setA = (p: Partial<Actions>) => setR((o) => ({ ...o, actions: { ...o.actions, ...p } }));

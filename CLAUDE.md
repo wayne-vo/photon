@@ -14,6 +14,7 @@ Intersphere (wayne-vo/intersphere); the mail ideas come from Stephan Baartz's "P
   - `routes/` – `auth`, `me`, `admin` (users), `avatars`, `mail` (everything under `/api/mail`).
   - `mail/` – the mail engine (adapted from Post):
     - `sync.ts` – per mailbox one working IMAP connection (a queue: one job at a time, folder locks) and one IDLE connection on the inbox for push. Caches folders, headers, previews (first 3 KB of the text part), bodies on first open, FTS index `message_search`. Events (`events`, `emit`) feed `/api/mail/events` (SSE) and push. Mails without IMAP (disposable addresses) hook in through `foreign`.
+    - Several folders with one role (sent, drafts, archive, trash, junk): `pickMainFolders` marks the main one (`folders.main`: server flag, provider's name, earlier choice, most mails), used by `roleFolder`. `folder:<id>` lists, counters, refresh, "older" and "empty" cover the whole group (`folderGroup` / `FOLDER_GROUP`); the app shows one entry (`mergeRoles` in `lib/mail.ts`).
     - `credentials.ts` – encrypted secret per mailbox: password, or Microsoft OAuth (device code with Thunderbird's public client id; refresh token stored, access token in memory).
     - `providers.ts` – known providers, MX detection for own domains, Thunderbird autoconfig.
     - `send.ts` – outbox with undo window and "send later" (worker every 3 s), uploads in `/data/uploads`, files sent mail into "Sent" unless the provider does (`accounts.saves_sent`, learnt on first send), follow-up reminders.

@@ -10,6 +10,7 @@ import { errorMessage, useT, type MessageKey } from "@/lib/i18n";
 import {
   accountName, boxPath, DRAG_MIME, expandThreadIds, invalidateMail, scopePath, setScope, undo, useAccounts, useArea, useMailAction, useOverview,
   useScope, type Account, type AreaFilter, type DragMails, type Folder as FolderT,
+  mergeRoles,
 } from "@/lib/mail";
 import { contextMenu, type MenuItem } from "@/components/Menu";
 import { useOfflineQueue } from "@/lib/offlineOutbox";
@@ -109,7 +110,8 @@ function Row({ to, icon: Icon, label, count, color, depth = 0, onNavigate, end =
   );
 }
 
-function folderTree(folders: FolderT[]) {
+function folderTree(list: FolderT[]) {
+  const folders = mergeRoles(list);
   const roles = ROLE_ORDER.map((r) => folders.find((f) => f.role === r)).filter((f): f is FolderT => !!f);
   const rest = folders
     .filter((f) => !ROLE_ORDER.includes(f.role) && !["all", "flagged", "important"].includes(f.role) && f.path.toUpperCase() !== "INBOX")

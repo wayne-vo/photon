@@ -15,6 +15,7 @@ import { useT, errorMessage, type T } from "@/lib/i18n";
 import {
   accountName, boxPath, invalidateMail, undo as undoAction, useAccounts, useMailAction, useMessageBody, useOverview, useThread, displayName,
   type Action, type MessageBody, type MessageSummary,
+  mergeRoles,
 } from "@/lib/mail";
 import { draftFrom, forwardFrom, openCompose, replyFrom, textToHtml, signatureHtml } from "@/lib/compose";
 import { formatBytes } from "@/lib/format";
@@ -615,7 +616,7 @@ export function Reader({
   }
 
   const account = accounts.data?.find((a) => a.id === clicked.accountId);
-  const folders = overview.data?.folders.filter((f) => f.accountId === clicked.accountId && f.selectable && !["all", "flagged", "important"].includes(f.role) && f.id !== clicked.folderId) ?? [];
+  const folders = mergeRoles(overview.data?.folders ?? []).filter((f) => f.accountId === clicked.accountId && f.selectable && !["all", "flagged", "important"].includes(f.role) && f.id !== clicked.folderId && (!f.role || f.role !== clicked.role));
   const anyUnread = list.some((m) => !m.seen);
   const flagged = list.some((m) => m.flagged);
   const inTrash = clicked.role === "trash";

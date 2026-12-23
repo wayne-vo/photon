@@ -8,7 +8,7 @@ import { useAiReady } from "@/lib/ai";
 import { TriageDialog } from "@/components/ai/TriageDialog";
 import { api } from "@/lib/api";
 import { errorMessage, useT, type MessageKey } from "@/lib/i18n";
-import { isLeaving, boxPath, DRAG_MIME, invalidateMail, type DragMails, type MessageBody, useAccounts, useMessageList, useOverview, type MessageSummary, accountName, lastBox, rememberBox, setScope, useScope, useScopeRaw } from "@/lib/mail";
+import { mergeRoles, isLeaving, boxPath, DRAG_MIME, invalidateMail, type DragMails, type MessageBody, useAccounts, useMessageList, useOverview, type MessageSummary, accountName, lastBox, rememberBox, setScope, useScope, useScopeRaw } from "@/lib/mail";
 import { openCompose, draftFrom, forwardFrom, replyFrom } from "@/lib/compose";
 import { usePref } from "@/lib/prefs";
 import { dropQueued, useOfflineQueue } from "@/lib/offlineOutbox";
@@ -295,7 +295,7 @@ function ListPane({ box, activeId, onOpen, onMenu, menuLabel }: { box: string; a
     if (b) openCompose({ ...replyFrom(b, accounts.data, false, t, locale), ai: {} });
   };
   const rowMenu = (m: MessageSummary, x: number, y: number) => {
-    const moveTargets = (overview.data?.folders ?? []).filter((f) => f.accountId === m.accountId && f.selectable && !["all", "flagged", "important"].includes(f.role) && f.id !== m.folderId);
+    const moveTargets = mergeRoles(overview.data?.folders ?? []).filter((f) => f.accountId === m.accountId && f.selectable && !["all", "flagged", "important"].includes(f.role) && f.id !== m.folderId && (!f.role || f.role !== m.role));
     const own = m.role === "sent" || m.role === "drafts";
     menu.open(x, y, [
       ...(m.role === "drafts"
