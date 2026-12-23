@@ -51,6 +51,8 @@ export interface FolderRow {
   complete: number;
   synced_at: number;
   selectable: number;
+  /** The one that is used when a mailbox has several folders with the same role. */
+  main: number;
 }
 
 const FIRST_BATCH: Record<string, number> = { inbox: 1500, sent: 800, drafts: 300, archive: 500, "": 300, trash: 200, junk: 100 };
@@ -291,7 +293,7 @@ class Connection {
       const before = new Map(all<FolderRow>("SELECT * FROM folders WHERE account_id = ?", this.id).map((f) => [f.id, f]));
       await syncFolders(this, c);
       // Folders created, renamed or emptied in another app.
-      const sign = (list: FolderRow[]) => list.map((f) => `${f.id}:${f.path}:${f.role}:${f.total}:${f.unread}:${f.selectable}`).sort().join("|");
+      const sign = (list: FolderRow[]) => list.map((f) => `${f.id}:${f.path}:${f.role}:${f.total}:${f.unread}:${f.selectable}:${f.main}`).sort().join("|");
       if (sign([...before.values()]) !== sign(all<FolderRow>("SELECT * FROM folders WHERE account_id = ?", this.id))) emit({ type: "account", userId: this.userId, accountId: this.id });
       for (const f of all<FolderRow>("SELECT * FROM folders WHERE account_id = ? AND selectable = 1 AND role NOT IN ('all','flagged','important')", this.id)) {
         const b = before.get(f.id);
@@ -323,9 +325,34 @@ class Connection {
 }
 
 // ---------- Folders ----------
+/** Folder names of providers that don't (always) mark their own folders. */
+const OWN_NAMES: Record<string, string[]> = { icloud: ["Sent Messages", "Deleted Messages"] };
+
+/**
+ * Which folder of each role is the main one: what the server says, then the provider's own name, then the choice made
+ * before (so it doesn't jump around), then the one with the most mails.
+ */
+export function pickMainFolders(accountId: number, marked: Set<string>) {
+  const own = OWN_NAMES[account(accountId)?.provider || ""] ?? [];
+  const best = new Map<string, FolderRow>();
+  const rank = (f: FolderRow) => [f.selectable, marked.has(f.path) ? 1 : 0, own.includes(f.path) ? 1 : 0, f.main, f.total, -f.path.length];
+  for (const f of all<FolderRow>("SELECT * FROM folders WHERE account_id = ? AND role != '' ORDER BY path", accountId)) {
+    const b = best.get(f.role);
+    const [x, y] = [rank(f), b ? rank(b) : []];
+    const i = x.findIndex((n, k) => n !== y[k]);
+    if (!b || (i >= 0 && x[i] > y[i])) best.set(f.role, f);
+  }
+  const ids = new Set([...best.values()].map((f) => f.id));
+  for (const f of all<FolderRow>("SELECT * FROM folders WHERE account_id = ?", accountId)) {
+    const main = ids.has(f.id) ? 1 : 0;
+    if (main !== f.main) run("UPDATE folders SET main = ? WHERE id = ?", main, f.id);
+  }
+}
+
 async function syncFolders(v: Connection, c: ImapFlow) {
   const list = await c.list({ statusQuery: { messages: true, unseen: true, uidNext: true, uidValidity: true } });
   const seen = new Set<string>();
+  const marked = new Set(list.filter((f) => f.specialUse && f.specialUseSource === "extension").map((f) => f.path));
   for (const f of list) {
     let role = SPECIAL[f.specialUse || ""] || "";
     if (!role) for (const [re, r] of NAMES) if (re.test(f.name) && (r !== "inbox" || f.path.toUpperCase() === "INBOX")) { role = r; break; }
@@ -349,6 +376,7 @@ async function syncFolders(v: Connection, c: ImapFlow) {
     seen.add(f.path);
   }
   for (const f of all<{ id: number; path: string }>("SELECT id, path FROM folders WHERE account_id = ?", v.id)) if (!seen.has(f.path)) run("DELETE FROM folders WHERE id = ?", f.id);
+  pickMainFolders(v.id, marked);
   // Views (Gmail: All Mail, Starred, Important) keep no mails of their own.
   run(`DELETE FROM messages WHERE folder_id IN (SELECT id FROM folders WHERE account_id = ? AND role IN ('all','flagged','important'))`, v.id);
 }
@@ -729,7 +757,16 @@ export function loadOlder(folderId: number) {
 }
 
 export function roleFolder(accountId: number, role: string) {
-  return one<FolderRow>("SELECT * FROM folders WHERE account_id = ? AND role = ? ORDER BY length(path) LIMIT 1", accountId, role);
+  return one<FolderRow>("SELECT * FROM folders WHERE account_id = ? AND role = ? ORDER BY main DESC, length(path) LIMIT 1", accountId, role);
+}
+
+/** Roles whose folders are shown as one list when a mailbox has several of them. */
+const GROUPED = "('sent','drafts','archive','trash','junk')";
+/** SQL: the ids of a folder (one parameter) and of the other folders of its mailbox with the same role. */
+export const FOLDER_GROUP = `SELECT s.id FROM folders p JOIN folders s ON s.id = p.id
+  OR (s.account_id = p.account_id AND s.role = p.role AND p.role IN ${GROUPED}) WHERE p.id = ?`;
+export function folderGroup(folderId: number) {
+  return all<FolderRow>(`SELECT * FROM folders WHERE id IN (${FOLDER_GROUP}) AND (selectable = 1 OR id = ?) ORDER BY main DESC, id`, folderId, folderId);
 }
 
 interface Group {
@@ -1099,13 +1136,16 @@ export async function sentPresent(accountId: number, msgid: string) {
   if (!f) return true;
   const c = conn(accountId);
   return c.enqueue(async (x) => {
-    const lock = await x.getMailboxLock(f.path);
-    try {
-      const r = await x.search({ header: { "message-id": msgid } }, { uid: true });
-      return Array.isArray(r) && r.length > 0;
-    } finally {
-      lock.release();
+    for (const s of folderGroup(f.id)) {
+      const lock = await x.getMailboxLock(s.path);
+      try {
+        const r = await x.search({ header: { "message-id": msgid } }, { uid: true });
+        if (Array.isArray(r) && r.length > 0) return true;
+      } finally {
+        lock.release();
+      }
     }
+    return false;
   });
 }
 

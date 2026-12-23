@@ -269,7 +269,7 @@ async function sendNow(userId: string, d: Outgoing) {
         if (saves == null) run("UPDATE accounts SET saves_sent = ? WHERE id = ?", there ? 1 : 0, a.id);
         if (there) {
           const f = sync.roleFolder(a.id, "sent");
-          if (f) await sync.syncNow(a.id, f.id);
+          if (f) for (const s of sync.folderGroup(f.id)) await sync.syncNow(a.id, s.id);
           return;
         }
       }

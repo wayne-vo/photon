@@ -128,7 +128,7 @@ function publicAccount(a: AccountRow) {
 }
 
 function publicFolder(f: sync.FolderRow) {
-  return { id: f.id, accountId: f.account_id, path: f.path, name: f.name, role: f.role, delimiter: f.delimiter, unread: f.unread, total: f.total, complete: !!f.complete, selectable: !!f.selectable };
+  return { id: f.id, accountId: f.account_id, path: f.path, name: f.name, role: f.role, delimiter: f.delimiter, unread: f.unread, total: f.total, complete: !!f.complete, selectable: !!f.selectable, main: !!f.main };
 }
 
 function publicMessage(m: MessageRow & { vip?: number; n?: number; unread_n?: number; flagged_any?: number; snoozed_until?: number | null }) {
@@ -176,7 +176,7 @@ function boxCondition(box: string): [string, (string | number)[]] {
     case "inbox":
       return arg ? [`f.role = 'inbox' AND m.account_id = ? AND ${notSnoozed(ts)}`, [Number(arg)]] : [`f.role = 'inbox' AND ${notSnoozed(ts)}`, []];
     case "folder":
-      return ["m.folder_id = ?", [Number(arg)]];
+      return [`m.folder_id IN (${sync.FOLDER_GROUP})`, [Number(arg)]];
     case "vip":
       return [`c.vip = 1 AND ${notGone} AND f.role != 'sent'`, []];
     case "flagged":
@@ -668,7 +668,7 @@ export const mailRoutes = new Hono<AppEnv>()
     const b = z.object({ accountId: z.number().int().optional(), folderId: z.number().int().optional() }).parse(await c.req.json().catch(() => ({})));
     if (b.folderId) {
       const f = myFolder(user.id, b.folderId);
-      await Promise.resolve(sync.syncNow(f.account_id, f.id)).catch(() => undefined);
+      for (const s of sync.folderGroup(f.id)) await Promise.resolve(sync.syncNow(s.account_id, s.id)).catch(() => undefined);
     } else
       for (const a of all<AccountRow>("SELECT * FROM accounts WHERE user_id = ? AND enabled = 1", user.id)) {
         if (b.accountId && a.id !== b.accountId) continue;
@@ -834,8 +834,8 @@ export const mailRoutes = new Hono<AppEnv>()
     } else {
       rows = all(`SELECT ${COLUMNS} ${from} ${where} AND m.date < ? ORDER BY m.date DESC LIMIT ?`, ...p, before, limit);
     }
-    const folder = box.startsWith("folder:") ? one<sync.FolderRow>("SELECT * FROM folders WHERE id = ?", Number(box.split(":")[1])) : undefined;
-    return c.json({ messages: rows.map(publicMessage), more: rows.length === limit, complete: folder ? !!folder.complete : true });
+    const folders = box.startsWith("folder:") ? sync.folderGroup(Number(box.split(":")[1])) : [];
+    return c.json({ messages: rows.map(publicMessage), more: rows.length === limit, complete: folders.every((f) => !!f.complete) });
   })
 
   /** All mails of a conversation (own replies included), oldest first. */
@@ -864,7 +864,7 @@ export const mailRoutes = new Hono<AppEnv>()
   /** Load older mails of a folder from the server. */
   .post("/folders/:id/older", async (c) => {
     const f = myFolder(c.get("user").id, Number(c.req.param("id")));
-    await sync.loadOlder(f.id);
+    for (const s of sync.folderGroup(f.id)) if (!s.complete) await sync.loadOlder(s.id);
     return c.json({ ok: true });
   })
 
@@ -893,7 +893,8 @@ export const mailRoutes = new Hono<AppEnv>()
   .post("/folders/:id/empty", async (c) => {
     const user = c.get("user");
     const f = myFolder(user.id, Number(c.req.param("id")));
-    await sync.emptyFolder(user.id, f.id);
+    // The list shows all trash (junk) folders of the mailbox together, so all of them are emptied.
+    for (const s of sync.folderGroup(f.id)) await sync.emptyFolder(user.id, s.id);
     return c.json({ ok: true });
   })
 
@@ -1091,7 +1092,7 @@ export const mailRoutes = new Hono<AppEnv>()
     const user = c.get("user");
     const b = z.object({ q: z.string().trim().min(2).max(200), folderId: z.number().int().optional() }).parse(await c.req.json());
     const folders = b.folderId
-      ? [myFolder(user.id, b.folderId)]
+      ? sync.folderGroup(myFolder(user.id, b.folderId).id)
       : all<sync.FolderRow>("SELECT f.* FROM folders f JOIN accounts a ON a.id = f.account_id WHERE a.user_id = ? AND a.enabled = 1 AND f.role = 'inbox'", user.id);
     const ids: number[] = [];
     for (const f of folders) ids.push(...(await sync.serverSearch(f.account_id, f.id, b.q).catch(() => [] as number[])));

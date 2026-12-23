@@ -55,6 +55,29 @@ export interface Folder {
   total: number;
   complete: boolean;
   selectable: boolean;
+  /** The one in use when the mailbox has several folders with the same role. */
+  main: boolean;
+}
+
+/**
+ * One entry per role and mailbox: a mailbox can have several "Sent" or "Trash" folders (left behind by other apps).
+ * The server lists their mails together under any of their ids; the main folder stands for them, with the sum of their counters.
+ */
+export function mergeRoles(folders: Folder[]): Folder[] {
+  const out: Folder[] = [];
+  const at = new Map<string, number>();
+  for (const f of folders) {
+    const key = `${f.accountId}:${f.role}`;
+    const i = f.role ? at.get(key) : undefined;
+    if (i === undefined) {
+      if (f.role) at.set(key, out.length);
+      out.push(f);
+    } else {
+      const o = out[i];
+      out[i] = { ...(f.main ? f : o), unread: o.unread + f.unread, total: o.total + f.total };
+    }
+  }
+  return out;
 }
 
 export interface OutboxItem {

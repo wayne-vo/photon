@@ -12,6 +12,9 @@ All notable changes to Photon. Versions follow [Semantic Versioning](https://sem
 ### Fixed
 - Microsoft sign-in: Photon now says that IMAP has to be switched on at Outlook.com first, checks sending as well when
   connecting (Microsoft blocks it for many new personal accounts) and uses Microsoft's server for personal accounts.
+- A mailbox with several folders for the same thing ("Sent", "Sent Messages", "Gesendete Elemente" left behind by other apps)
+  showed only the first one, often empty. Their mails now appear together, for sent, drafts, archive, trash and junk;
+  emptying the trash empties all of them. New mails go to the provider's own folder (iCloud: "Sent Messages", "Deleted Messages").
 
 ## [0.3.0] – 2026-12-22
 
