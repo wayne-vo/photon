@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import {
-  Archive, CheckSquare, Copy, Filter, WifiOff, CornerUpRight, FolderInput, Inbox, Reply, ReplyAll, UserSearch, ListFilter, Mail, MailOpen, Menu as MenuIcon, PanelLeft, PenSquare, Pencil, RefreshCw, RotateCw, Search, Send, Settings, Sparkles, Star, Trash2, X,
+  Archive, CheckSquare, Copy, Filter, WifiOff, CornerUpRight, FolderInput, Inbox, Reply, ReplyAll, UserSearch, ListFilter, Mail, MailOpen, Menu as MenuIcon, PanelLeft, PenSquare, Pencil, RefreshCw, RotateCw, Search, Send, Settings, Sparkles, Star, Trash2, X, Languages,
 } from "lucide-react";
 import { useAiReady } from "@/lib/ai";
 import { TriageDialog } from "@/components/ai/TriageDialog";
@@ -308,6 +308,7 @@ function ListPane({ box, activeId, onOpen, onMenu, menuLabel }: { box: string; a
               ? [
                   { label: t("ai.replyWithClaude"), icon: <Sparkles />, separator: true, onClick: () => void claudeReply(m) },
                   { label: t("ai.summarize"), icon: <Sparkles />, onClick: () => navigate(boxPath(box, m.id), { state: { summarize: true } }) },
+                  { label: t("ai.tr.translate"), icon: <Languages />, onClick: () => navigate(boxPath(box, m.id), { state: { translate: true } }) },
                 ]
               : []),
           ]),

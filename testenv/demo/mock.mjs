@@ -56,6 +56,7 @@ http.createServer(async (req, res) => {
       let input = {};
       if (props.includes("summary")) input = (analyses.find(([re]) => re.test(text)) ?? [, generic])[1];
       else if (props.includes("proposals")) input = { proposals: [] };
+      else if (props.includes("items") && /translator/.test(JSON.stringify(b.system))) input = { items: JSON.parse(b.messages[0].content).map((x) => ({ i: x.i, t: x.t.replace(/(<[^>]*>)|(\p{L}+)/gu, (_, mark, word) => mark ?? `${word}°`) })) };
       else if (props.includes("matches")) input = { matches: [] };
       else if (props.includes("correspondent")) input = Object.values(TITLES).find((x) => text.includes(x.correspondent)) ?? TITLES["Invoice-2026-12.pdf"];
       return json(res, 200, { id: "m", type: "message", role: "assistant", content: [{ type: "tool_use", id: "t1", name: tool?.name ?? "answer", input }], stop_reason: "tool_use", usage: { input_tokens: 800, output_tokens: 120 } });

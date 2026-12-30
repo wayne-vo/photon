@@ -26,6 +26,7 @@ const FEATURE_KEY: Record<string, MessageKey> = {
   triage: "ai.feature.triage",
   draft: "ai.feature.draft",
   rewrite: "ai.feature.rewrite",
+  translate: "ai.feature.translate",
   assistant: "ai.feature.assistant",
   rules: "ai.feature.rules",
   test: "ai.feature.test",

@@ -6,6 +6,9 @@ All notable changes to Photon. Versions follow [Semantic Versioning](https://sem
 ## [Unreleased]
 
 ### Added
+- Claude translates opened mails: a hint on mails in another language, the button in the toolbar or a right click. The layout,
+  links and pictures stay, the original is one tap away, and 17 target languages can be picked. When writing, texts can now
+  be translated into the same languages, not only German and English.
 - Conversations can show the newest message on top (Settings → Mail → "Newest message on top", or "…" in an open conversation).
 - Experimental: Outlook.com through a browser on the server. An optional Chromium container opens the Outlook website, you
   sign in there on a live picture inside Photon, and Photon shows the inbox like any other mailbox (reading only).

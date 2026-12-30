@@ -2,6 +2,9 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 import { ArrowUp, Languages, Minimize2, Smile, Sparkles, SpellCheck, Square, Briefcase, Undo2, Wand2, X } from "lucide-react";
 import { aiWrite, splitSubject, textToParagraphs, useAiReady, type WriteOp } from "@/lib/ai";
 import { errorMessage, useT } from "@/lib/i18n";
+import { languageName } from "@/lib/translate";
+import { useMenu } from "@/components/Menu";
+import { languageItems } from "./TranslateBar";
 import { toast } from "@/components/Toast";
 import { cn } from "@/components/ui";
 
@@ -125,6 +128,7 @@ export function ComposerAiBar({ ai, onClose, hasText }: { ai: ReturnType<typeof 
   const { t, locale } = useT();
   const [text, setText] = useState("");
   const input = useRef<HTMLInputElement>(null);
+  const menu = useMenu();
   const { ready } = useAiReady();
   useEffect(() => input.current?.focus(), []);
   if (!ready) {
@@ -207,6 +211,14 @@ export function ComposerAiBar({ ai, onClose, hasText }: { ai: ReturnType<typeof 
             {o.label}
           </button>
         ))}
+        <button
+          disabled={ai.busy}
+          onClick={(e) => menu.openAt(e.currentTarget, languageItems(locale, (l) => void ai.run("translate", undefined, languageName(l, "en"))))}
+          className="inline-flex shrink-0 items-center gap-1 rounded-full border border-line bg-surface px-2.5 py-1 text-[12.5px] font-semibold text-muted hover:text-fg disabled:opacity-40 [&_svg]:size-3.5"
+        >
+          <Languages /> {t("ai.op.other")}
+        </button>
+        {menu.node}
       </div>
     </div>
   );

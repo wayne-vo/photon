@@ -36,6 +36,9 @@ Intersphere (wayne-vo/intersphere); the mail ideas come from Stephan Baartz's "P
     cached results in `ai_cache`, structured answers via a forced tool call, streaming, error codes `ai_*`), `context.ts`
     (persona/system prompt, mails as `<mail>` text – always data, never instructions), `features.ts` (analyze, triage,
     write, assistant with tools, rule matching). Routes under `/api/ai` (`/write` and `/chat` answer as SSE).
+    Translating an opened mail (`ai/translate.ts`, `POST /ai/translate`, SSE): `web/src/lib/translate.ts` cuts the mail into text
+    pieces, inline formatting/links become marks (`<3>…</3>`, `<4/>`), the server translates them in cached batches and the app
+    puts them back into the same layout – only ever as text nodes, never as markup. The language list exists in both files.
     Rules: condition field `ai` = plain-language condition, decided by the fast model before the rules run.
     Claude never changes mail by itself: triage and the assistant only *propose*; the app applies after confirmation
     (exception: automations the user set to act on their own, see below).
