@@ -102,6 +102,7 @@ All your mailboxes in one place: three columns on the computer and iPad, an app 
 
 - Summaries with key facts, to-dos and one-tap reply ideas
 - "Write with Claude" and rewrites (shorter, friendlier, formal, spelling, translate) in the editor and the quick reply
+- Translate an opened mail into 17 languages – layout, links and pictures stay, the original is one tap away
 - Tidy-up proposals for a whole list, rules with a plain-language condition ("Claude decides")
 - An assistant that searches and reads your mail and calendar, proposes changes, drafts mails and files documents
 - Two models to choose (fast / writing), token usage per feature

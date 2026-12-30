@@ -4,6 +4,7 @@ import { z } from "zod";
 import { requireUser, type AppEnv } from "../auth.js";
 import { AiError, keyHint, models, ready, saveSettings, settings, usage, type AiConfig } from "../ai/claude.js";
 import { analyze, ping, triage, write, type AssistantEvent } from "../ai/features.js";
+import { LANGUAGES, translate } from "../ai/translate.js";
 import * as chats from "../ai/chats.js";
 import * as automations from "../ai/automations.js";
 import { row } from "../ai/context.js";
@@ -107,6 +108,15 @@ export const aiRoutes = new Hono<AppEnv>()
     return sse(c, async (emit, signal) => {
       await write(user.id, b, (t) => emit({ type: "text", text: t }), signal);
     });
+  })
+  .post("/translate", async (c) => {
+    const user = c.get("user");
+    const b = z
+      .object({ to: z.enum(LANGUAGES), texts: z.array(z.string().min(1).max(125_000)).min(1).max(5000) })
+      .refine((x) => x.texts.reduce((n, t) => n + t.length, 0) <= 130_000)
+      .parse(await c.req.json());
+    ready(user.id);
+    return sse(c, (emit, signal) => translate(user.id, b.texts, b.to, (items, progress) => emit({ type: "translated", items, progress }), signal));
   })
   // ---- automations (ai/automations.ts) ----
   .get("/automations", (c) => c.json(automations.list(c.get("user").id)))

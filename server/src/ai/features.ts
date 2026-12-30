@@ -213,7 +213,7 @@ ${styleHint(userId)}${subjectRule}${sig}`,
 // ---- assistant ----------------------------------------------------------------------------------------
 
 export interface AssistantEvent {
-  type: "text" | "step" | "phase" | "notice" | "ping" | "mails" | "proposal" | "paperless" | "draft" | "done" | "error";
+  type: "text" | "step" | "phase" | "notice" | "ping" | "mails" | "proposal" | "paperless" | "draft" | "translated" | "done" | "error";
   [k: string]: unknown;
 }
 

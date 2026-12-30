@@ -5,11 +5,13 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   Archive, BellOff, Bell, ChevronLeft, ChevronDown, ChevronUp, Code2, CornerUpLeft, CornerUpRight, Download, Eye, FileText, FolderInput, Image as ImageIcon,
   Mail, MailOpen, MoreHorizontal, Printer, Clock, AlarmClockOff, Reply, ReplyAll, ShieldAlert, ShieldOff, Star, Trash2, Undo2, UserX, MailX, Copy, PenSquare, CalendarPlus, ListTodo, Info, FileDown, Cloud, FileStack,
-  Sparkles, MessageCircle, Square,
+  Sparkles, MessageCircle, Square, Languages,
 } from "lucide-react";
 import { useLocation, useNavigate } from "react-router";
 import { aiWrite, useAiReady } from "@/lib/ai";
+import { detectLanguage, languageName, saveLanguage, savedLanguage, useTranslation, type Language } from "@/lib/translate";
 import { SummaryCard } from "@/components/ai/SummaryCard";
+import { TranslateBar, languageItems } from "@/components/ai/TranslateBar";
 import { api } from "@/lib/api";
 import { useT, errorMessage, type T } from "@/lib/i18n";
 import {
@@ -170,13 +172,22 @@ export function mailToItems(tr: T, m: MessageSummary, b?: MessageBody | null): M
   ];
 }
 
+/** A translated mail as plain text, for the clipboard. */
+function plainText(r: { subject: string; html: string | null; text: string }) {
+  if (!r.html) return `${r.subject}\n\n${r.text}`;
+  const doc = new DOMParser().parseFromString(r.html, "text/html");
+  doc.querySelectorAll("br").forEach((e) => e.replaceWith("\n"));
+  doc.querySelectorAll("p,div,tr,li,h1,h2,h3,h4,blockquote").forEach((e) => e.append("\n"));
+  return `${r.subject}\n\n${(doc.body.textContent ?? "").replace(/[ \t\u00a0]+/g, " ").replace(/ ?\n ?/g, "\n").replace(/\n{3,}/g, "\n\n").trim()}`;
+}
+
 /** Extra entries for a person's right-click menu (contacts hook in here). */
 export let personExtras: (p: { name: string; address: string }) => MenuItem[] = () => [];
 export function setPersonExtras(fn: typeof personExtras) {
   personExtras = fn;
 }
 
-function MessageCard({ summary, expanded, onToggle, onReply }: { summary: MessageSummary; expanded: boolean; onToggle: () => void; onReply: (b: MessageBody, kind: "reply" | "all" | "forward") => void }) {
+function MessageCard({ summary, expanded, translate, onToggle, onReply }: { summary: MessageSummary; expanded: boolean; /** Asked for from the toolbar or a menu; every new number is a new request. */ translate: number; onToggle: () => void; onReply: (b: MessageBody, kind: "reply" | "all" | "forward") => void }) {
   const { t, locale } = useT();
   const qc = useQueryClient();
   const [images, setImages] = useState(false);
@@ -211,6 +222,26 @@ function MessageCard({ summary, expanded, onToggle, onReply }: { summary: Messag
   const b = body.data;
   const m = b?.message ?? summary;
   const own = accounts.data?.some((a) => a.email === m.from || a.identities.some((i) => i.email === m.from));
+  // Claude's translation: the target language while one is wanted, and whether the original is shown instead.
+  const { ready: aiReady } = useAiReady();
+  const [target, setTarget] = useState<Language | null>(null);
+  const [untranslated, setUntranslated] = useState(false);
+  const language = useMemo(() => (b ? detectLanguage(`${b.message.subject}\n${b.text}`) : null), [b]);
+  const tr = useTranslation(expanded ? b : undefined, target);
+  /** Without a choice: the usual language – or, for a mail already written in it, the other of German and English. */
+  const startTranslation = (to?: Language) => {
+    if (to) saveLanguage(to);
+    const usual = savedLanguage(locale);
+    setTarget(to ?? (usual !== language ? usual : usual === "de" ? "en" : "de"));
+    setUntranslated(false);
+  };
+  const startRef = useRef(startTranslation);
+  startRef.current = startTranslation;
+  const loaded = !!b;
+  useEffect(() => {
+    if (translate && loaded) startRef.current();
+  }, [translate, loaded]);
+  const shown = untranslated ? null : tr.result;
   // Opening marks as read (the server too) – once. Marking it unread afterwards must stick.
   const autoRead = useRef(false);
   useEffect(() => {
@@ -233,6 +264,7 @@ function MessageCard({ summary, expanded, onToggle, onReply }: { summary: Messag
       </button>
     );
   }
+  const offer = aiReady && !own && !target && !!language && language !== savedLanguage(locale);
   const people = (l: { name: string; address: string }[]) => l.map((p) => displayName(p)).join(", ");
   const personMenu = (p: { name: string; address: string }): MenuItem[] => [
     { label: t("sender.info"), icon: <Info />, onClick: () => showSenderCard(window.innerWidth / 2 - 160, 120, p) },
@@ -255,6 +287,14 @@ function MessageCard({ summary, expanded, onToggle, onReply }: { summary: Messag
               void invalidateMail(qc);
             },
           },
+          ...(aiReady
+            ? [
+                { label: t("ai.tr.translateTo"), icon: <Languages />, separator: true, items: languageItems(locale, startTranslation, tr.result ? target : null) },
+                ...(tr.result
+                  ? [{ label: t("ai.tr.copy"), icon: <Copy />, onClick: () => void copyText(plainText(tr.result!), () => toast({ text: t("common.copied") })) }]
+                  : []),
+              ]
+            : []),
           { label: t("menu.copySubject"), icon: <Copy />, onClick: () => void copyText(m.subject, () => toast({ text: t("common.copied") })) },
           { label: t("mail.source"), icon: <Code2 />, onClick: () => window.open(`/api/mail/messages/${m.id}/source`, "_blank") },
           ...mailToItems(t, m, b),
@@ -339,8 +379,17 @@ function MessageCard({ summary, expanded, onToggle, onReply }: { summary: Messag
         </div>
       )}
 
-      {b && (b.trackers > 0 || b.blockedImages > 0) && (
+      {b && target && (
+        <TranslateBar tr={tr} to={target} from={language} original={untranslated} onOriginal={setUntranslated} onLanguage={startTranslation} onClose={() => setTarget(null)} />
+      )}
+
+      {b && (b.trackers > 0 || b.blockedImages > 0 || offer) && (
         <div className="mt-3 flex flex-wrap items-center gap-2 text-[12.5px] text-muted">
+          {offer && (
+            <button onClick={() => startTranslation()} className="inline-flex items-center gap-1 rounded-full bg-accent-soft px-2 py-0.5 font-semibold text-accent">
+              <Languages className="size-3.5" /> {t("ai.tr.offer", { from: languageName(language!, locale) })}
+            </button>
+          )}
           {b.trackers > 0 && (
             <span className="inline-flex items-center gap-1 rounded-full bg-success-soft px-2 py-0.5 font-semibold text-success">
               <ShieldOff className="size-3.5" /> {t("mail.trackersBlocked", { n: b.trackers })}
@@ -355,6 +404,7 @@ function MessageCard({ summary, expanded, onToggle, onReply }: { summary: Messag
       )}
 
       <div className="mt-4">
+        {shown && shown.subject !== m.subject && <p className="mb-3 text-[16px] font-bold">{shown.subject}</p>}
         {body.isLoading ? (
           <div className="flex justify-center py-10">
             <Spinner />
@@ -363,7 +413,7 @@ function MessageCard({ summary, expanded, onToggle, onReply }: { summary: Messag
           <p className="py-6 text-center text-[14px] text-danger">{errorMessage(t, body.error)}</p>
         ) : b?.html ? (
           <>
-            <MailFrame html={b.html} styles={b.styles} darken={dark && !original} />
+            <MailFrame html={shown?.html ?? b.html} styles={b.styles} darken={dark && !original} />
             {dark && (
               <button onClick={() => setOriginal(!original)} className="mt-2 text-[12.5px] font-semibold text-subtle hover:text-fg">
                 {original ? t("mail.showDarkened") : t("mail.showOriginal")}
@@ -371,7 +421,7 @@ function MessageCard({ summary, expanded, onToggle, onReply }: { summary: Messag
             )}
           </>
         ) : (
-          <TextBody text={b?.text ?? ""} />
+          <TextBody text={shown?.text ?? b?.text ?? ""} />
         )}
       </div>
 
@@ -555,6 +605,14 @@ export function Reader({
   // Claude's summary: null = decided by the setting, true/false = the user's choice for this mail.
   const [summary, setSummary] = useState<boolean | null>(null);
   useEffect(() => setSummary((location.state as { summarize?: boolean } | null)?.summarize ? true : null), [id, location.state]);
+  // Translate the opened mail: every click counts up, a new mail starts at none.
+  const [translate, setTranslate] = useState(0);
+  useEffect(() => setTranslate((location.state as { translate?: boolean } | null)?.translate ? 1 : 0), [id, location.state]);
+  const askTranslation = () => {
+    if (!aiReady) return void navigate("/settings/claude");
+    setOpen((o) => new Set(o).add(clicked!.id));
+    setTranslate((n) => n + 1);
+  };
   const focusBody = useMessageBody(id);
 
   // Open the newest mail and every unread one.
@@ -710,7 +768,8 @@ export function Reader({
           } as MenuItem,
         ]
       : []),
-    { label: t("ai.askAbout"), icon: <MessageCircle />, separator: true, onClick: () => navigate("/claude", { state: { messageId: clicked.id } }) },
+    { label: t("ai.tr.translate"), icon: <Languages />, separator: true, onClick: askTranslation },
+    { label: t("ai.askAbout"), icon: <MessageCircle />, onClick: () => navigate("/claude", { state: { messageId: clicked.id } }) },
     { label: t("mail.print"), icon: <Printer />, separator: true, onClick: () => window.print() },
     {
       label: t("mail.pdf"),
@@ -763,6 +822,7 @@ export function Reader({
           showSummary ? "text-accent" : "text-accent/80 hover:text-accent",
           false,
         )}
+        {toolbarBtn(<Languages className="size-[18px]" />, t("ai.tr.translate"), askTranslation, cn("text-accent/80 hover:text-accent", onBack && "max-[520px]:hidden"), false)}
         {inTrash
           ? toolbarBtn(<Undo2 className="size-[18px]" />, t("mail.restore"), done(() => act(allIds, "inbox", t("mail.done.restored"))))
           : toolbarBtn(<Archive className="size-[18px]" />, t("mail.archive"), done(() => act(allIds, "archive", t("mail.done.archived"))))}
@@ -813,6 +873,7 @@ export function Reader({
               key={m.id}
               summary={m}
               expanded={open.has(m.id)}
+              translate={m.id === clicked.id ? translate : 0}
               onToggle={() => setOpen((o) => {
                 const n = new Set(o);
                 if (n.has(m.id)) n.delete(m.id);

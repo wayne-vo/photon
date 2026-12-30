@@ -47,7 +47,7 @@ export function useAiReady() {
 }
 
 export interface StreamEvent {
-  type: "text" | "status" | "step" | "phase" | "notice" | "ping" | "mails" | "proposal" | "paperless" | "draft" | "done" | "error";
+  type: "text" | "status" | "step" | "phase" | "notice" | "ping" | "mails" | "proposal" | "paperless" | "draft" | "translated" | "done" | "error";
   [k: string]: unknown;
 }
 
