@@ -6,6 +6,7 @@ All notable changes to Photon. Versions follow [Semantic Versioning](https://sem
 ## [Unreleased]
 
 ### Added
+- Conversations can show the newest message on top (Settings → Mail → "Newest message on top", or "…" in an open conversation).
 - Experimental: Outlook.com through a browser on the server. An optional Chromium container opens the Outlook website, you
   sign in there on a live picture inside Photon, and Photon shows the inbox like any other mailbox (reading only).
 
