@@ -260,6 +260,7 @@ export function MailPrefsPage() {
       ))}
     </select>
   );
+  const [newestFirst, setNewestFirst] = usePref<boolean>("mail.newestFirst", false);
   const [senderImages, setSenderImages] = usePref<boolean>("mail.senderImages", true);
   const [linkBrowser, setLinkBrowser] = useLinkBrowser();
   return (
@@ -274,6 +275,9 @@ export function MailPrefsPage() {
         </Row>
         <Row title={t("mailprefs.threads")} hint={t("mailprefs.threadsHint")}>
           <Toggle checked={threads} onChange={setThreads} />
+        </Row>
+        <Row title={t("mailprefs.newestFirst")} hint={t("mailprefs.newestFirstHint")}>
+          <Toggle checked={newestFirst} onChange={setNewestFirst} />
         </Row>
         <Row title={t("mailprefs.categories")} hint={t("mailprefs.categoriesHint")}>
           <Toggle checked={categories} onChange={setCategories} />
