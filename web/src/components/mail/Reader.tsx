@@ -5,7 +5,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   Archive, BellOff, Bell, ChevronLeft, ChevronDown, ChevronUp, Code2, CornerUpLeft, CornerUpRight, Download, Eye, FileText, FolderInput, Image as ImageIcon,
   Mail, MailOpen, MoreHorizontal, Printer, Clock, AlarmClockOff, Reply, ReplyAll, ShieldAlert, ShieldOff, Star, Trash2, Undo2, UserX, MailX, Copy, PenSquare, CalendarPlus, ListTodo, Info, FileDown, Cloud, FileStack,
-  Sparkles, MessageCircle, Square, Languages,
+  Sparkles, MessageCircle, Square, ArrowUpDown, Languages,
 } from "lucide-react";
 import { useLocation, useNavigate } from "react-router";
 import { aiWrite, useAiReady } from "@/lib/ai";
@@ -32,6 +32,7 @@ import { viewAttachment, viewMailPdf } from "@/lib/viewer";
 import { toast } from "@/components/Toast";
 import { Button, Spinner, cn } from "@/components/ui";
 import { MailFrame, TextBody } from "./MailFrame";
+import { usePref } from "@/lib/prefs";
 import { SenderAvatar } from "./MessageList";
 import { folderName } from "./MailboxNav";
 
@@ -595,7 +596,9 @@ export function Reader({
   const menu = useMenu();
   const [open, setOpen] = useState<Set<number>>(new Set());
   const [cloudFor, setCloudFor] = useState<number | null>(null);
+  // Always oldest first; the setting only turns the display around.
   const list = thread.data?.messages ?? [];
+  const [newestFirst, setNewestFirst] = usePref<boolean>("mail.newestFirst", false);
   const last = list[list.length - 1];
   const clicked = list.find((m) => m.id === id) ?? last;
   const scroller = useRef<HTMLDivElement>(null);
@@ -714,6 +717,14 @@ export function Reader({
     { label: t("mail.snooze.inMonth"), onClick: () => void snooze(at(30, 8)) },
   ];
 
+  const orderItem: MenuItem = {
+    label: t(newestFirst ? "mail.order.oldest" : "mail.order.newest"),
+    icon: <ArrowUpDown />,
+    onClick: () => {
+      setNewestFirst(!newestFirst);
+      scroller.current?.scrollTo({ top: 0 });
+    },
+  };
   const more: MenuItem[] = [
     clicked.snoozedUntil
       ? { label: t("mail.unsnooze"), icon: <AlarmClockOff />, onClick: async () => { await api(`/mail/snooze/${clicked.id}`, { method: "DELETE" }); void invalidateMail(qc); toast({ text: t("mail.done.unsnoozed") }); } }
@@ -768,6 +779,7 @@ export function Reader({
           } as MenuItem,
         ]
       : []),
+    ...(list.length > 1 ? [{ ...orderItem, separator: true }] : []),
     { label: t("ai.tr.translate"), icon: <Languages />, separator: true, onClick: askTranslation },
     { label: t("ai.askAbout"), icon: <MessageCircle />, onClick: () => navigate("/claude", { state: { messageId: clicked.id } }) },
     { label: t("mail.print"), icon: <Printer />, separator: true, onClick: () => window.print() },
@@ -793,6 +805,19 @@ export function Reader({
     },
     { label: t("mail.source"), icon: <Code2 />, onClick: () => window.open(`/api/mail/messages/${clicked.id}/source`, "_blank") },
   ];
+
+  const quickReply = last && last.role !== "drafts" && accounts.data && (
+    <QuickReply
+      key="quick-reply"
+      last={list.filter((m) => m.role !== "sent").at(-1) ?? last}
+      onOpenFull={async (text) => {
+        const target = list.filter((m) => m.role !== "sent").at(-1) ?? last;
+        const b = await api<MessageBody>(`/mail/messages/${target.id}`);
+        const r = replyFrom(b, accounts.data!, false, t, locale);
+        openCompose({ ...r, html: `<div>${textToHtml(text)}</div>${r.html ?? signatureHtml(account)}` });
+      }}
+    />
+  );
 
   const toolbarBtn = (icon: React.ReactNode, label: string, onClick: (e: React.MouseEvent<HTMLButtonElement>) => void, cls?: string, showLabel = true) => (
     <button onClick={onClick} title={label} className={cn("inline-flex items-center gap-1.5 rounded-xl px-2 py-2 text-[13.5px] font-semibold text-muted hover:bg-surface-2 hover:text-fg md:px-2.5", cls)}>
@@ -857,7 +882,11 @@ export function Reader({
                   {accountName(account, accounts.data)}
                 </span>
               )}
-              {list.length > 1 && <span>· {t("mail.inThread", { n: list.length })}</span>}
+              {list.length > 1 && (
+                <span {...contextMenu(() => [orderItem])}>
+                  · {t("mail.inThread", { n: list.length })}
+                </span>
+              )}
               {muted && (
                 <span className="inline-flex items-center gap-1">
                   · <BellOff className="size-3" /> {t("mail.muted")}
@@ -868,32 +897,25 @@ export function Reader({
           {showSummary && (
             <SummaryCard key={clicked.id} id={clicked.id} onReply={(instruction) => void draftReply(instruction)} onClose={() => setSummary(false)} showReplies={ai?.config.replyIdeas !== false} />
           )}
-          {list.map((m) => (
-            <MessageCard
-              key={m.id}
-              summary={m}
-              expanded={open.has(m.id)}
-              translate={m.id === clicked.id ? translate : 0}
-              onToggle={() => setOpen((o) => {
-                const n = new Set(o);
-                if (n.has(m.id)) n.delete(m.id);
-                else n.add(m.id);
-                return n;
-              })}
-              onReply={reply}
-            />
-          ))}
-          {last && last.role !== "drafts" && accounts.data && (
-            <QuickReply
-              last={list.filter((m) => m.role !== "sent").at(-1) ?? last}
-              onOpenFull={async (text) => {
-                const target = list.filter((m) => m.role !== "sent").at(-1) ?? last;
-                const b = await api<MessageBody>(`/mail/messages/${target.id}`);
-                const r = replyFrom(b, accounts.data!, false, t, locale);
-                openCompose({ ...r, html: `<div>${textToHtml(text)}</div>${r.html ?? signatureHtml(account)}` });
-              }}
-            />
-          )}
+          {(newestFirst ? [...list].reverse() : list).flatMap((m) => {
+            const card = (
+              <MessageCard
+                key={m.id}
+                summary={m}
+                expanded={open.has(m.id)}
+                translate={m.id === clicked.id ? translate : 0}
+                onToggle={() => setOpen((o) => {
+                  const n = new Set(o);
+                  if (n.has(m.id)) n.delete(m.id);
+                  else n.add(m.id);
+                  return n;
+                })}
+                onReply={reply}
+              />
+            );
+            // The quick reply sits right under the newest mail, whichever end that is.
+            return m === last && quickReply ? [card, quickReply] : [card];
+          })}
         </div>
       </div>
       {menu.node}
