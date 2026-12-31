@@ -67,6 +67,10 @@ Intersphere (wayne-vo/intersphere); the mail ideas come from Stephan Baartz's "P
     `tools.ts` reuses the assistant's helpers from `ai/features.ts` (searchMail, mailboxStats, cleanProposal,
     executeProposal, findPdfs, paperlessItems) – but here changes happen right away. Never over MCP: deleting for good
     (mails already in the trash are left alone), deleting non-empty folders; `send_mail` waits 30 s in the outbox.
+    `attachments.ts` (`get_attachment`, scope `read`): pictures as MCP image content (sharp, ≤ 1568 px and ≤ 600 KB, HEIC through
+    libheif-js), PDF text (unpdf) and text files; PDF and HEIC are opened in a worker (`fileWorker.ts`) with time and memory limits,
+    because strangers send these files. Download links `/mcp/files/<token>`: encrypted, 15 minutes, dead once the connection is
+    removed, always `attachment`. `sharp` is loaded on first use only.
     The consent page is the SPA route `/oauth/authorize` (`pages/OAuthConsent.tsx`, outside the Shell; signs in first if
     needed); Settings → Fernzugriff is `pages/settings/Remote.tsx`. New assistant tools: think whether they belong in MCP too.
   - Every query is scoped to the signed-in user (accounts.user_id). Senders: `identities` per mailbox (the mailbox address itself + aliases, one default). Areas (`private`/`work`) still exist in the database and API, but the switch was removed from the app on the owner's wish – the client always asks for `all`.
