@@ -97,7 +97,7 @@ self.addEventListener("fetch", (event) => {
 
   // Pages of the app (SPA): fresh when possible, the cached shell when offline.
   if (req.mode === "navigate") {
-    if (path.startsWith("/api/")) return;
+    if (path.startsWith("/api/") || path.startsWith("/mcp/")) return;
     event.respondWith(
       fetch(req)
         .then((res) => {

@@ -115,6 +115,8 @@ All your mailboxes in one place: three columns on the computer and iPad, an app 
 
 - Photon is an MCP server at `https://<your-photon>/mcp` – add it as a custom connector in the Claude app (or any MCP client)
   and Claude can search, read and tidy up your mail from there, also in its scheduled tasks
+- Attachments too: pictures (iPhone photos included) are shown, PDFs and text files read, and every file has a download link
+  that works for 15 minutes
 - Sign-in with OAuth (Photon's own login, 2FA and passkeys); you choose per connection what it may do:
   read, tidy up, Paperless, send
 - Access keys for clients that send a fixed `Authorization: Bearer` header (e.g. Claude Code)

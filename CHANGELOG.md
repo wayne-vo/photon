@@ -6,6 +6,8 @@ All notable changes to Photon. Versions follow [Semantic Versioning](https://sem
 ## [Unreleased]
 
 ### Added
+- Remote access: AI apps can open attachments (new tool `get_attachment`). Pictures arrive as pictures, made smaller where
+  needed and including iPhone photos (HEIC); PDFs and text files as text; every file also as a download link valid for 15 minutes.
 - Claude translates opened mails: a hint on mails in another language, the button in the toolbar or a right click. The layout,
   links and pictures stay, the original is one tap away, and 17 target languages can be picked. When writing, texts can now
   be translated into the same languages, not only German and English.
